@@ -200,6 +200,12 @@
                 Management</span>
             </a>
           </li>
+          <li class="nav-item">
+            <a class="nav-link {% if request.endpoint in ('tests_hub', 'faculty_test_create', 'faculty_test_edit', 'faculty_test_manage', 'faculty_test_evaluate') %}active{% endif %}"
+              href="{{ url_for('tests_hub') }}">
+              <span class="nav-icon-wrap"><i class="fas fa-file-signature"></i></span><span class="nav-label">Tests</span>
+            </a>
+          </li>
           {% else %}
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint == 'dashboard' %}active{% endif %}"
@@ -242,6 +248,13 @@
             <a class="nav-link {% if request.endpoint == 'quiz' %}active{% endif %}" href="{{ url_for('quiz') }}">
               <span class="nav-icon-wrap"><i class="fas fa-circle-question"></i></span><span
                 class="nav-label">Quiz</span>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link {% if request.endpoint in ('tests_hub', 'student_test_take', 'student_test_result') %}active{% endif %}"
+              href="{{ url_for('tests_hub') }}">
+              <span class="nav-icon-wrap"><i class="fas fa-laptop-code"></i></span><span
+                class="nav-label">Tests</span>
             </a>
           </li>
           {% endif %}

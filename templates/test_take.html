@@ -1,0 +1,1202 @@
+{% extends "base.html" %}
+{% block title %}{{ test.title }} — Proctored Exam{% endblock %}
+
+{% block extra_css %}
+<style>
+  /* Exam-mode visual isolation */
+  body.exam-locked-mode #mainNav {
+    display: none !important;
+  }
+  body.exam-locked-mode .main-content {
+    padding-top: 0 !important;
+    margin-top: 0 !important;
+  }
+
+  .exam-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 1030;
+    background: #0f172a;
+    color: #ffffff;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 0.75rem 1.25rem;
+  }
+  .proctor-pill {
+    border-radius: 999px;
+    padding: 0.35rem 0.85rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .exam-timer-pill {
+    background: rgba(56, 189, 248, 0.18);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #e0f2fe;
+    font-family: monospace;
+    font-size: 1.05rem;
+  }
+  .exam-timer-pill.urgent {
+    background: rgba(239, 68, 68, 0.88);
+    border-color: #fca5a5;
+    color: #fff;
+    animation: pulseUrgent 1s infinite;
+  }
+  @keyframes pulseUrgent {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.04); }
+  }
+
+  .cam-preview-mini {
+    width: 112px;
+    height: 76px;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 2px solid #22c55e;
+    background: #020617;
+  }
+  .cam-preview-setup {
+    width: 100%;
+    max-width: 360px;
+    height: 240px;
+    object-fit: cover;
+    border-radius: 16px;
+    border: 2px solid var(--bs-border-color, #cbd5e1);
+    background: #0f172a;
+  }
+
+  /* Disable text selection on question prompts & options to deter copying */
+  .no-copy-zone {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .answer-input-zone {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .mcq-option-card {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    padding: 0.95rem 1.15rem;
+    border: 2px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 12px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    background: var(--bs-card-bg, #ffffff);
+  }
+  .mcq-option-card:hover {
+    border-color: #2563eb;
+  }
+  .mcq-opt-control:checked + .mcq-option-card {
+    border-color: #2563eb;
+    background: rgba(37, 99, 235, 0.09);
+    font-weight: 600;
+  }
+
+  .q-dot-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    border: 1px solid var(--bs-border-color, #cbd5e1);
+    background: var(--bs-card-bg, #ffffff);
+    font-weight: 700;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  .q-dot-btn.current {
+    background: #2563eb;
+    color: #fff;
+    border-color: #2563eb;
+  }
+  .q-dot-btn.answered {
+    background: rgba(16, 185, 129, 0.15);
+    border-color: #10b981;
+    color: #059669;
+  }
+
+  .code-editor-box {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    background: #0f172a;
+    color: #f8fafc;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 1rem;
+    min-height: 280px;
+    resize: vertical;
+  }
+  .code-editor-box:focus {
+    background: #0f172a;
+    color: #f8fafc;
+    border-color: #38bdf8;
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25);
+  }
+
+  .blocking-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2050;
+    background: rgba(15, 23, 42, 0.92);
+    backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.5rem;
+  }
+  .blocking-card {
+    max-width: 540px;
+    width: 100%;
+    background: var(--bs-body-bg, #ffffff);
+    color: var(--bs-body-color, #0f172a);
+    border-radius: 22px;
+    padding: 2rem;
+    box-shadow: 0 25px 50px rgba(0, 0, 0, 0.45);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<!-- ══ PHASE 1: PRE-EXAM SETUP, CAMERA PERMISSION & PROCTORING CONSENT ══ -->
+<div id="preExamSetupView" class="container py-5" style="max-width: 920px;">
+  <div class="card border-0 shadow-lg rounded-4 overflow-hidden">
+    <div class="p-4 p-md-5 bg-primary text-white">
+      <div class="d-flex flex-wrap gap-2 mb-2">
+        <span class="badge bg-white text-primary fw-bold rounded-pill px-3">Proctored Exam Verification</span>
+        {% if test.subject %}<span class="badge bg-white bg-opacity-25 rounded-pill px-3">{{ test.subject }}</span>{% endif %}
+      </div>
+      <h1 class="h2 fw-bold mb-1">{{ test.title }}</h1>
+      <p class="mb-0 text-white text-opacity-75">
+        Instructor: {{ test.faculty_name }} • {{ questions|length }} Questions • {{ test.duration_minutes }} Minutes • {{ test.total_marks }} Marks
+      </p>
+    </div>
+
+    <div class="card-body p-4 p-md-5">
+      {% if test.instructions %}
+      <div class="alert alert-info rounded-4 border-0 mb-4">
+        <h6 class="fw-bold mb-1"><i class="fas fa-circle-info me-1"></i> Exam Instructions</h6>
+        <p class="mb-0 small">{{ test.instructions }}</p>
+      </div>
+      {% endif %}
+
+      <div class="row g-4 align-items-center mb-4">
+        <div class="col-md-6">
+          <h5 class="fw-bold mb-3"><i class="fas fa-shield-halved text-danger me-2"></i>Exam Proctoring &amp; Monitoring Rules</h5>
+          <ul class="small text-muted ps-3 mb-3">
+            {% if test.require_fullscreen %}
+            <li class="mb-1.5"><strong>Full-Screen Mode:</strong> The test opens in full-screen mode. Exiting full-screen logs a warning and requires re-entry.</li>
+            {% endif %}
+            <li class="mb-1.5"><strong>Tab &amp; Window Focus Monitoring:</strong> Switching browser tabs, minimizing, or losing window focus is detected and logged.</li>
+            <li class="mb-1.5"><strong>Copy-Paste &amp; Right-Click Disabled:</strong> Copy, cut, paste, context menu, and drag-and-drop are restricted inside the exam interface.</li>
+            <li class="mb-1.5"><strong>Maximum {{ test.max_warnings }} Warnings:</strong> Reaching <strong>{{ test.max_warnings }}/{{ test.max_warnings }}</strong> warnings automatically saves your answers and terminates the test.</li>
+          </ul>
+          <div class="p-3 rounded-3 bg-body-tertiary border small text-muted">
+            <i class="fas fa-lock me-1 text-success"></i>
+            <strong>Privacy Notice:</strong> Your camera is used solely for live presence verification during the test. <strong>Video is not recorded or stored</strong> by this platform. Browser monitoring detects events within browser API limits and does not claim OS-level control over external devices.
+          </div>
+        </div>
+
+        <div class="col-md-6 text-center">
+          {% if test.require_camera %}
+          <h6 class="fw-bold mb-2"><i class="fas fa-video text-primary me-1"></i> Camera Access Required</h6>
+          <p class="small text-muted mb-3">Please allow camera access in your browser before starting this proctored exam.</p>
+          <video id="setupCameraPreview" class="cam-preview-setup mx-auto mb-3" autoplay muted playsinline></video>
+          <div id="setupCameraStatus" class="small fw-semibold text-warning mb-3">
+            <i class="fas fa-circle-exclamation me-1"></i> Camera permission not yet granted.
+          </div>
+          <button type="button" class="btn btn-outline-primary rounded-pill px-4 fw-semibold" id="grantCameraBtn" onclick="requestCameraAccess()">
+            <i class="fas fa-camera me-1"></i> Enable Camera &amp; Verify
+          </button>
+          {% else %}
+          <div class="p-4 rounded-4 bg-body-tertiary border">
+            <i class="fas fa-laptop-code fs-1 text-primary mb-2"></i>
+            <h6 class="fw-bold">Camera Not Required</h6>
+            <p class="small text-muted mb-0">Full-screen and tab-switch proctoring remain active for this assessment.</p>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="form-check mb-4">
+        <input class="form-check-input" type="checkbox" id="consentCheck" {% if attempt.status == STATUS_ACTIVE %}checked{% endif %}>
+        <label class="form-check-label small fw-semibold" for="consentCheck">
+          I have read the instructions, consent to browser-based monitoring and live camera verification, and understand the {{ test.max_warnings }}-warning termination policy.
+        </label>
+      </div>
+
+      <div class="d-flex justify-content-between align-items-center">
+        <a href="{{ url_for('tests_hub') }}" class="btn btn-outline-secondary rounded-pill px-4">Back to Tests</a>
+        <button type="button" class="btn btn-success btn-lg rounded-pill px-5 fw-bold shadow" id="beginExamBtn" onclick="startProctoredExam()">
+          <i class="fas fa-expand me-2"></i> {% if attempt.status == STATUS_ACTIVE %}Re-enter Full-Screen &amp; Resume{% else %}Enter Full-Screen &amp; Start Exam{% endif %}
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ PHASE 2: FULL-SCREEN PROCTORED EXAM INTERFACE ══ -->
+<div id="activeExamView" class="d-none">
+  <!-- Sticky Top Proctoring Bar -->
+  <div class="exam-topbar d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div class="d-flex align-items-center gap-3">
+      <div>
+        <div class="fw-bold">{{ test.title }}</div>
+        <small class="text-white-50">{{ test.subject or 'Assessment' }} • {{ test.total_marks }} Marks</small>
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <!-- Save Indicator -->
+      <span class="proctor-pill bg-white bg-opacity-10 text-white" id="autosavePill">
+        <i class="fas fa-cloud-check text-info"></i> <span id="autosaveText">Auto-save active</span>
+      </span>
+
+      <!-- Fullscreen Status -->
+      <span class="proctor-pill bg-success bg-opacity-25 text-white" id="fullscreenPill">
+        <i class="fas fa-expand"></i> <span id="fullscreenPillText">Full-Screen</span>
+      </span>
+
+      <!-- Camera Indicator -->
+      {% if test.require_camera %}
+      <span class="proctor-pill bg-success bg-opacity-25 text-white" id="cameraActivePill">
+        <i class="fas fa-video"></i> <span id="cameraPillText">Camera Active</span>
+      </span>
+      <video id="examCameraPreview" class="cam-preview-mini" autoplay muted playsinline></video>
+      {% endif %}
+
+      <!-- Warning Counter -->
+      <span class="proctor-pill bg-warning text-dark" id="warningCounterPill">
+        <i class="fas fa-triangle-exclamation"></i>
+        <span>Warning <span id="warningCountNum">{{ attempt.warning_count }}</span>/{{ test.max_warnings }}</span>
+      </span>
+
+      <!-- Countdown Timer -->
+      <div class="proctor-pill exam-timer-pill" id="examTimerPill">
+        <i class="fas fa-stopwatch"></i>
+        <span id="examTimerText">--:--</span>
+      </div>
+
+      <button type="button" class="btn btn-success btn-sm rounded-pill px-3 fw-bold" onclick="openSubmitConfirm()">
+        <i class="fas fa-paper-plane me-1"></i> Submit Test
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Exam Content -->
+  <div class="container-fluid px-4 py-4">
+    <div class="row g-4">
+      <!-- Left: Active Question -->
+      <div class="col-lg-9">
+        <div class="card border-0 shadow-sm rounded-4 p-4 p-md-5" id="questionWorkspace">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <div class="d-flex align-items-center gap-2">
+              <span class="badge bg-primary rounded-pill px-3 py-1.5" id="activeQBadge">Question 1 of {{ questions|length }}</span>
+              <span class="badge bg-secondary-subtle text-secondary rounded-pill px-3 py-1.5" id="activeQTypeBadge">MCQ</span>
+            </div>
+            <span class="fw-bold text-primary" id="activeQMarksBadge">0 Marks</span>
+          </div>
+
+          <div id="questionRenderArea"></div>
+
+          <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
+            <button type="button" class="btn btn-outline-secondary rounded-pill px-4" id="prevQBtn" onclick="navigateQuestion(-1)">
+              <i class="fas fa-arrow-left me-1"></i> Previous
+            </button>
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-primary rounded-pill px-4" id="nextQBtn" onclick="navigateQuestion(1)">
+                Next <i class="fas fa-arrow-right ms-1"></i>
+              </button>
+              <button type="button" class="btn btn-success rounded-pill px-4 d-none" id="finishBtn" onclick="openSubmitConfirm()">
+                <i class="fas fa-check-circle me-1"></i> Review &amp; Submit
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Navigator & Proctoring Info -->
+      <div class="col-lg-3">
+        <div class="card border-0 shadow-sm rounded-4 p-4 mb-3">
+          <h6 class="fw-bold mb-3"><i class="fas fa-grid-2 text-primary me-2"></i>Question Navigator</h6>
+          <div class="d-flex flex-wrap gap-2 mb-3" id="qNavigatorDots"></div>
+          <div class="small text-muted border-top pt-3">
+            <div class="d-flex justify-content-between mb-1">
+              <span>Answered:</span>
+              <strong class="text-success" id="summaryAnsweredCount">0</strong>
+            </div>
+            <div class="d-flex justify-content-between">
+              <span>Unanswered:</span>
+              <strong class="text-danger" id="summaryUnansweredCount">{{ questions|length }}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="card border-0 shadow-sm rounded-4 p-4">
+          <h6 class="fw-bold mb-2"><i class="fas fa-shield-halved text-danger me-2"></i>Proctoring Log</h6>
+          <p class="small text-muted mb-2">
+            Staying in full-screen with camera active keeps your session compliant.
+          </p>
+          <div id="miniViolationLog" class="small" style="max-height: 200px; overflow-y: auto;">
+            <div class="text-success"><i class="fas fa-check-circle me-1"></i>Monitoring active</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ BLOCKING WARNING / FULLSCREEN RE-ENTRY OVERLAY ══ -->
+<div id="warningOverlay" class="blocking-overlay d-none">
+  <div class="blocking-card text-center">
+    <div class="d-inline-flex p-3 rounded-circle bg-danger bg-opacity-10 text-danger mb-3">
+      <i class="fas fa-triangle-exclamation fs-1"></i>
+    </div>
+    <h3 class="fw-bold text-danger mb-2" id="warningOverlayTitle">Proctoring Warning</h3>
+    <p class="mb-3 fw-semibold" id="warningOverlayMessage"></p>
+    <p class="small text-muted mb-4" id="warningOverlayHint">
+      You must acknowledge this warning and return to full-screen mode to continue your exam.
+    </p>
+    <button type="button" class="btn btn-danger btn-lg rounded-pill px-5 fw-bold" onclick="acknowledgeWarningAndResume()">
+      <i class="fas fa-expand me-2"></i> Acknowledge &amp; Continue Exam
+    </button>
+  </div>
+</div>
+
+<!-- ══ CAMERA INTERRUPTED OVERLAY ══ -->
+<div id="cameraOverlay" class="blocking-overlay d-none">
+  <div class="blocking-card text-center">
+    <div class="d-inline-flex p-3 rounded-circle bg-warning bg-opacity-10 text-warning mb-3">
+      <i class="fas fa-video-slash fs-1"></i>
+    </div>
+    <h3 class="fw-bold mb-2">Camera Access Interrupted</h3>
+    <p class="text-danger fw-semibold small mb-2 d-none" id="cameraOverlayWarning"></p>
+    <p class="text-muted mb-4">
+      Your live camera feed was disconnected or stopped. Restore camera access to continue this proctored examination.
+    </p>
+    <button type="button" class="btn btn-primary btn-lg rounded-pill px-5 fw-bold" onclick="restoreCameraAndResume()">
+      <i class="fas fa-camera me-2"></i> Restore Camera Access
+    </button>
+  </div>
+</div>
+
+<!-- ══ TERMINATED OVERLAY (5/5 WARNINGS) ══ -->
+<div id="terminatedOverlay" class="blocking-overlay d-none">
+  <div class="blocking-card text-center">
+    <div class="d-inline-flex p-3 rounded-circle bg-danger text-white mb-3">
+      <i class="fas fa-ban fs-1"></i>
+    </div>
+    <h3 class="fw-bold text-danger mb-2">Terminated – Maximum Warnings Reached</h3>
+    <p class="mb-3" id="terminatedOverlayMsg">
+      Warning 5/5: Maximum warning limit reached. Your test has been terminated.
+    </p>
+    <p class="small text-muted mb-4">
+      Your answers saved so far have been recorded and faculty has been notified with your violation history.
+    </p>
+    <a href="{{ url_for('student_test_result', test_id=test.id) }}" class="btn btn-primary btn-lg rounded-pill px-5 fw-bold">
+      View Submission Summary
+    </a>
+  </div>
+</div>
+
+<!-- ══ SUBMIT CONFIRMATION MODAL ══ -->
+<div class="modal fade" id="submitConfirmModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow-lg rounded-4">
+      <div class="modal-body p-4 text-center">
+        <div class="d-inline-flex p-3 rounded-circle bg-success bg-opacity-10 text-success mb-3">
+          <i class="fas fa-paper-plane fs-2"></i>
+        </div>
+        <h4 class="fw-bold mb-2">Submit Examination?</h4>
+        <p class="text-muted mb-2" id="submitModalSummary">Please confirm you are ready to submit your answers.</p>
+        <div id="unansweredWarningBox" class="alert alert-warning small py-2 d-none"></div>
+        <div class="d-flex justify-content-center gap-2 mt-4">
+          <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Continue Editing</button>
+          <button type="button" class="btn btn-success rounded-pill px-4 fw-bold" id="confirmFinalSubmitBtn" onclick="submitTestNow()">
+            Yes, Submit Final Answers
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script id="examQuestionsJson" type="application/json">{{ questions | tojson }}</script>
+<script id="examSavedAnswersJson" type="application/json">{{ saved_answers | tojson }}</script>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  const TEST_ID = Number("{{ test.id }}");
+  const PROCTORING_ENABLED = "{{ 'true' if test.proctoring_enabled else 'false' }}" === "true";
+  const REQUIRE_CAMERA = "{{ 'true' if test.require_camera else 'false' }}" === "true";
+  const REQUIRE_FULLSCREEN = "{{ 'true' if test.require_fullscreen else 'false' }}" === "true";
+  const MAX_WARNINGS = Number("{{ test.max_warnings|default(5) }}");
+
+  let questions = [];
+  let answersState = {};
+  try {
+    questions = JSON.parse(document.getElementById("examQuestionsJson").textContent || "[]");
+  } catch (e) { questions = []; }
+  try {
+    answersState = JSON.parse(document.getElementById("examSavedAnswersJson").textContent || "{}");
+  } catch (e) { answersState = {}; }
+
+  let currentQIndex = 0;
+  let remainingSeconds = Number("{{ remaining_seconds|default(1800) }}");
+  let warningCount = Number("{{ attempt.warning_count|default(0) }}");
+  let examActive = false;
+  let examEnded = false;
+  let cameraStream = null;
+  let cameraGranted = false;
+  let isFocusLost = false;
+  let lastViolationClientTs = 0;
+  let autosaveTimer = null;
+  let countdownInterval = null;
+  let heartbeatInterval = null;
+  let cameraWatchInterval = null;
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function getAnswerObj(qid) {
+    const key = String(qid);
+    if (!answersState[key]) {
+      answersState[key] = { selected_options: [], answer_text: "", code_submission: "", code_language: "python" };
+    }
+    return answersState[key];
+  }
+
+  function isQuestionAnswered(q) {
+    const ans = answersState[String(q.id)];
+    if (!ans) return false;
+    if (q.question_type === "mcq") return (ans.selected_options || []).length > 0;
+    if (q.question_type === "qa") return Boolean((ans.answer_text || "").trim());
+    if (q.question_type === "coding") return Boolean((ans.code_submission || "").trim());
+    return false;
+  }
+
+  // ── Camera Access & Live Monitoring ───────────────────────────────────────
+  async function requestCameraAccess() {
+    const statusEl = document.getElementById("setupCameraStatus");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (statusEl) {
+        statusEl.className = "small fw-semibold text-danger mb-3";
+        statusEl.innerHTML = '<i class="fas fa-circle-xmark me-1"></i> Camera API unavailable in this browser (HTTPS or localhost required).';
+      }
+      await syncCameraStatus("denied", false);
+      return false;
+    }
+
+    try {
+      cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      cameraGranted = true;
+
+      const setupVideo = document.getElementById("setupCameraPreview");
+      if (setupVideo) setupVideo.srcObject = cameraStream;
+      const examVideo = document.getElementById("examCameraPreview");
+      if (examVideo) examVideo.srcObject = cameraStream;
+
+      const videoTrack = cameraStream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = () => handleCameraDisconnected("Camera stream ended unexpectedly.");
+      }
+
+      if (statusEl) {
+        statusEl.className = "small fw-semibold text-success mb-3";
+        statusEl.innerHTML = '<i class="fas fa-circle-check me-1"></i> Camera verified and live preview active (not recorded).';
+      }
+      updateCameraBadge(true);
+      await syncCameraStatus("granted", true);
+      return true;
+    } catch (err) {
+      cameraGranted = false;
+      if (statusEl) {
+        statusEl.className = "small fw-semibold text-danger mb-3";
+        statusEl.innerHTML = `<i class="fas fa-circle-xmark me-1"></i> Camera permission denied or unavailable. Please allow camera access to start.`;
+      }
+      updateCameraBadge(false);
+      await syncCameraStatus("denied", false);
+      return false;
+    }
+  }
+
+  function updateCameraBadge(isConnected) {
+    const pill = document.getElementById("cameraActivePill");
+    const txt = document.getElementById("cameraPillText");
+    if (!pill || !txt) return;
+    if (isConnected) {
+      pill.className = "proctor-pill bg-success bg-opacity-25 text-white";
+      txt.textContent = "Camera Active";
+    } else {
+      pill.className = "proctor-pill bg-danger text-white";
+      txt.textContent = "Camera Disconnected";
+    }
+  }
+
+  async function syncCameraStatus(permission, connected) {
+    try {
+      await fetch(`/api/tests/${TEST_ID}/camera-status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ camera_permission: permission, camera_connected: connected }),
+      });
+    } catch (e) {}
+  }
+
+  async function handleCameraDisconnected(reason) {
+    if (!examActive || examEnded || !REQUIRE_CAMERA) return;
+    updateCameraBadge(false);
+    document.getElementById("cameraOverlay").classList.remove("d-none");
+    await reportProctorEvent("camera_disconnected", "Camera access was interrupted or disconnected.", reason, true);
+  }
+
+  async function restoreCameraAndResume() {
+    const ok = await requestCameraAccess();
+    if (ok) {
+      document.getElementById("cameraOverlay").classList.add("d-none");
+      if (REQUIRE_FULLSCREEN && !document.fullscreenElement) {
+        await tryEnterFullscreen();
+      }
+    }
+  }
+
+  // ── Full-Screen Helpers ───────────────────────────────────────────────────
+  async function tryEnterFullscreen() {
+    const elem = document.documentElement;
+    if (!elem.requestFullscreen) {
+      await reportProctorEvent("restriction_note", "Fullscreen API not supported by this browser.", "", false);
+      return false;
+    }
+    try {
+      if (!document.fullscreenElement) {
+        await elem.requestFullscreen();
+      }
+      updateFullscreenBadge(true);
+      return true;
+    } catch (err) {
+      updateFullscreenBadge(false);
+      await reportProctorEvent("restriction_note", "Browser blocked automatic fullscreen entry; manual fullscreen button provided.", String(err), false);
+      return false;
+    }
+  }
+
+  function updateFullscreenBadge(isFs) {
+    const pill = document.getElementById("fullscreenPill");
+    const txt = document.getElementById("fullscreenPillText");
+    if (!pill || !txt) return;
+    if (isFs) {
+      pill.className = "proctor-pill bg-success bg-opacity-25 text-white";
+      txt.textContent = "Full-Screen";
+    } else {
+      pill.className = "proctor-pill bg-danger text-white";
+      txt.textContent = "Exited Full-Screen";
+    }
+  }
+
+  // ── Start / Resume Exam ───────────────────────────────────────────────────
+  async function startProctoredExam() {
+    const consent = document.getElementById("consentCheck");
+    if (consent && !consent.checked) {
+      alert("Please acknowledge the proctoring & privacy consent checkbox before starting.");
+      return;
+    }
+    if (REQUIRE_CAMERA && !cameraGranted) {
+      const ok = await requestCameraAccess();
+      if (!ok) {
+        alert("Camera access is required before starting this proctored test.");
+        return;
+      }
+    }
+
+    let fsOk = false;
+    if (REQUIRE_FULLSCREEN) {
+      fsOk = await tryEnterFullscreen();
+    }
+
+    const btn = document.getElementById("beginExamBtn");
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/tests/${TEST_ID}/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          camera_permission: cameraGranted ? "granted" : (REQUIRE_CAMERA ? "denied" : "not_required"),
+          fullscreen_active: fsOk,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.status !== "ok") {
+        alert(data.message || "Unable to start test.");
+        btn.disabled = false;
+        return;
+      }
+
+      remainingSeconds = Number(data.remaining_seconds ?? remainingSeconds);
+      warningCount = Number(data.warning_count ?? warningCount);
+      enterExamUI();
+    } catch (err) {
+      alert("Network error starting exam.");
+      btn.disabled = false;
+    }
+  }
+
+  function enterExamUI() {
+    examActive = true;
+    document.body.classList.add("exam-locked-mode");
+    document.getElementById("preExamSetupView").classList.add("d-none");
+    document.getElementById("activeExamView").classList.remove("d-none");
+
+    updateWarningPill();
+    renderNavigator();
+    renderCurrentQuestion();
+    startTimersAndMonitoring();
+  }
+
+  // ── Question Rendering & Auto-save ────────────────────────────────────────
+  function renderNavigator() {
+    const container = document.getElementById("qNavigatorDots");
+    let answeredCnt = 0;
+    container.innerHTML = questions.map((q, idx) => {
+      const answered = isQuestionAnswered(q);
+      if (answered) answeredCnt++;
+      const cls = idx === currentQIndex ? "current" : (answered ? "answered" : "");
+      return `<button type="button" class="q-dot-btn ${cls}" onclick="jumpToQuestion(${idx})">${idx + 1}</button>`;
+    }).join("");
+
+    document.getElementById("summaryAnsweredCount").textContent = answeredCnt;
+    document.getElementById("summaryUnansweredCount").textContent = Math.max(0, questions.length - answeredCnt);
+  }
+
+  function jumpToQuestion(idx) {
+    if (idx < 0 || idx >= questions.length) return;
+    currentQIndex = idx;
+    renderCurrentQuestion();
+    renderNavigator();
+  }
+
+  function navigateQuestion(delta) {
+    jumpToQuestion(currentQIndex + delta);
+  }
+
+  function renderCurrentQuestion() {
+    if (!questions.length) {
+      document.getElementById("questionRenderArea").innerHTML = `<div class="text-muted">No questions configured for this test.</div>`;
+      return;
+    }
+
+    const q = questions[currentQIndex];
+    const ans = getAnswerObj(q.id);
+
+    document.getElementById("activeQBadge").textContent = `Question ${currentQIndex + 1} of ${questions.length}`;
+    const typeLabel = q.question_type === "mcq"
+      ? (q.mcq_multiple ? "MCQ (Multiple Choice)" : "MCQ (Single Choice)")
+      : (q.question_type === "qa" ? "Q&A (Descriptive)" : "Coding Problem");
+    document.getElementById("activeQTypeBadge").textContent = typeLabel;
+    document.getElementById("activeQMarksBadge").textContent = `${q.marks} Mark${q.marks === 1 ? "" : "s"}`;
+
+    document.getElementById("prevQBtn").disabled = currentQIndex === 0;
+    const isLast = currentQIndex === questions.length - 1;
+    document.getElementById("nextQBtn").classList.toggle("d-none", isLast);
+    document.getElementById("finishBtn").classList.toggle("d-none", !isLast);
+
+    const area = document.getElementById("questionRenderArea");
+
+    if (q.question_type === "mcq") {
+      const inputType = q.mcq_multiple ? "checkbox" : "radio";
+      const letters = ["A", "B", "C", "D", "E", "F"];
+      const optsHtml = (q.options || []).map((opt, oIdx) => {
+        const checked = (ans.selected_options || []).includes(opt);
+        return `
+          <div class="mb-2">
+            <input type="${inputType}" class="visually-hidden mcq-opt-control" name="q_${q.id}" id="q_${q.id}_opt_${oIdx}"
+                   value="${escapeHtml(opt)}" ${checked ? "checked" : ""}
+                   onchange="onMcqChange(${q.id}, ${q.mcq_multiple ? 'true' : 'false'})">
+            <label class="mcq-option-card no-copy-zone" for="q_${q.id}_opt_${oIdx}">
+              <span class="badge bg-secondary-subtle text-body px-2.5 py-1.5">${letters[oIdx] || oIdx + 1}</span>
+              <span>${escapeHtml(opt)}</span>
+            </label>
+          </div>
+        `;
+      }).join("");
+
+      area.innerHTML = `
+        <h4 class="fw-bold mb-4 no-copy-zone" style="line-height:1.45;">${escapeHtml(q.question_text)}</h4>
+        <div class="mb-2 small text-muted no-copy-zone">${q.mcq_multiple ? "Select all options that apply:" : "Select one option:"}</div>
+        ${optsHtml}
+      `;
+    } else if (q.question_type === "qa") {
+      const words = (ans.answer_text || "").trim() ? (ans.answer_text || "").trim().split(/\s+/).length : 0;
+      area.innerHTML = `
+        <h4 class="fw-bold mb-3 no-copy-zone" style="line-height:1.45;">${escapeHtml(q.question_text)}</h4>
+        <textarea class="form-control answer-input-zone" id="qaAnswerInput" rows="8"
+                  placeholder="Write your clear, structured answer here..."
+                  oninput="onQaInput(${q.id}, this.value)">${escapeHtml(ans.answer_text || "")}</textarea>
+        <div class="d-flex justify-content-between small text-muted mt-2">
+          <span id="qaWordCount">${words} word(s)</span>
+          <span>Copy/paste shortcuts are restricted during the test.</span>
+        </div>
+      `;
+    } else {
+      const prob = q.coding_problem || {};
+      const langs = prob.languages && prob.languages.length ? prob.languages : ["python"];
+      const activeLang = langs.includes(ans.code_language) ? ans.code_language : langs[0];
+      ans.code_language = activeLang;
+      if (!ans.code_submission && prob.starter_code && prob.starter_code[activeLang]) {
+        ans.code_submission = prob.starter_code[activeLang];
+      }
+
+      area.innerHTML = `
+        <div class="row g-3">
+          <div class="col-lg-5 no-copy-zone">
+            <div class="p-3 rounded-4 bg-body-tertiary border h-100">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <h5 class="fw-bold mb-0">${escapeHtml(prob.title || "Coding Challenge")}</h5>
+                <span class="badge bg-info text-dark">${escapeHtml(prob.difficulty || "Medium")}</span>
+              </div>
+              <p class="small mb-3" style="white-space: pre-wrap;">${escapeHtml(q.question_text)}</p>
+              ${prob.constraints ? `<div class="small mb-3"><strong>Constraints:</strong><br><code>${escapeHtml(prob.constraints)}</code></div>` : ""}
+              ${(prob.sample_input || prob.sample_output) ? `
+                <div class="small mb-2">
+                  <strong>Sample Input:</strong>
+                  <pre class="p-2 rounded bg-body border mt-1 mb-2">${escapeHtml(prob.sample_input || "")}</pre>
+                  <strong>Sample Output:</strong>
+                  <pre class="p-2 rounded bg-body border mt-1 mb-0">${escapeHtml(prob.sample_output || "")}</pre>
+                </div>
+              ` : ""}
+              <div class="small text-muted mt-2">Total Test Cases: ${prob.total_test_cases || 0} (includes hidden evaluation cases)</div>
+            </div>
+          </div>
+
+          <div class="col-lg-7">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <select class="form-select form-select-sm w-auto fw-semibold" id="codeLangSelect"
+                      onchange="onCodeLangChange(${q.id}, this.value)">
+                ${langs.map(l => `<option value="${l}" ${l === activeLang ? "selected" : ""}>${l.toUpperCase()}</option>`).join("")}
+              </select>
+              <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold" id="runSampleBtn" onclick="runSampleCode(${q.id})">
+                <i class="fas fa-play me-1"></i> Run Sample Tests
+              </button>
+            </div>
+            <textarea class="form-control code-editor-box answer-input-zone" id="codeEditorArea"
+                      spellcheck="false"
+                      oninput="onCodeInput(${q.id}, this.value)">${escapeHtml(ans.code_submission || "")}</textarea>
+            <div id="codeConsoleOutput" class="mt-2 p-2.5 rounded-3 bg-body-tertiary border small d-none"></div>
+          </div>
+        </div>
+      `;
+
+      const editor = document.getElementById("codeEditorArea");
+      if (editor) {
+        editor.addEventListener("keydown", function (e) {
+          if (e.key === "Tab") {
+            e.preventDefault();
+            const start = this.selectionStart;
+            const end = this.selectionEnd;
+            this.value = this.value.substring(0, start) + "    " + this.value.substring(end);
+            this.selectionStart = this.selectionEnd = start + 4;
+            onCodeInput(q.id, this.value);
+          }
+        });
+      }
+    }
+  }
+
+  function onMcqChange(qid, isMultiple) {
+    const selected = Array.from(document.querySelectorAll(`input[name="q_${qid}"]:checked`)).map(el => el.value);
+    const ans = getAnswerObj(qid);
+    ans.selected_options = isMultiple ? selected : selected.slice(0, 1);
+    renderNavigator();
+    scheduleAutosave(qid);
+  }
+
+  function onQaInput(qid, val) {
+    const ans = getAnswerObj(qid);
+    ans.answer_text = val;
+    const wc = document.getElementById("qaWordCount");
+    if (wc) {
+      const words = val.trim() ? val.trim().split(/\s+/).length : 0;
+      wc.textContent = `${words} word(s)`;
+    }
+    renderNavigator();
+    scheduleAutosave(qid);
+  }
+
+  function onCodeInput(qid, val) {
+    const ans = getAnswerObj(qid);
+    ans.code_submission = val;
+    renderNavigator();
+    scheduleAutosave(qid);
+  }
+
+  function onCodeLangChange(qid, lang) {
+    const ans = getAnswerObj(qid);
+    ans.code_language = lang;
+    scheduleAutosave(qid);
+  }
+
+  function scheduleAutosave(qid) {
+    document.getElementById("autosaveText").textContent = "Saving...";
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(() => persistSingleAnswer(qid), 500);
+  }
+
+  async function persistSingleAnswer(qid) {
+    if (!examActive || examEnded) return;
+    const ans = getAnswerObj(qid);
+    try {
+      const res = await fetch(`/api/tests/${TEST_ID}/autosave`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question_id: qid, ...ans }),
+      });
+      const data = await res.json();
+      if (data.status === "ok") {
+        document.getElementById("autosaveText").textContent = `Saved ${data.saved_at}`;
+      }
+    } catch (e) {
+      document.getElementById("autosaveText").textContent = "Save retrying...";
+    }
+  }
+
+  async function runSampleCode(qid) {
+    const ans = getAnswerObj(qid);
+    const consoleBox = document.getElementById("codeConsoleOutput");
+    const btn = document.getElementById("runSampleBtn");
+    if (btn) btn.disabled = true;
+    if (consoleBox) {
+      consoleBox.classList.remove("d-none");
+      consoleBox.innerHTML = '<span class="text-muted"><i class="fas fa-spinner fa-spin me-1"></i>Running sample test cases...</span>';
+    }
+    try {
+      const res = await fetch(`/api/tests/${TEST_ID}/run-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question_id: qid,
+          code_submission: ans.code_submission || "",
+          code_language: ans.code_language || "python",
+        }),
+      });
+      const data = await res.json();
+      const rr = data.run_result || {};
+      if (!rr.supported) {
+        consoleBox.innerHTML = `<div class="text-warning fw-semibold">${escapeHtml(rr.message || "Runtime unavailable.")}</div>`;
+      } else {
+        const casesHtml = (rr.results || []).map(c => `
+          <div class="p-2 mt-1 rounded border ${c.passed ? 'border-success bg-success bg-opacity-10' : 'border-danger bg-danger bg-opacity-10'}">
+            <strong>Case ${c.case_number}: ${c.passed ? 'PASSED' : 'FAILED'}</strong>
+            <div class="mt-1">Input: <code>${escapeHtml(c.input)}</code></div>
+            <div>Expected: <code>${escapeHtml(c.expected)}</code> | Output: <code>${escapeHtml(c.actual)}</code></div>
+            ${c.stderr ? `<div class="text-danger">${escapeHtml(c.stderr)}</div>` : ""}
+          </div>
+        `).join("");
+        consoleBox.innerHTML = `<div class="fw-bold">${escapeHtml(rr.message || "")}</div>${casesHtml}`;
+      }
+    } catch (err) {
+      consoleBox.innerHTML = `<span class="text-danger">Error running code.</span>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // ── Proctoring & Anti-Cheating System ─────────────────────────────────────
+  function updateWarningPill() {
+    document.getElementById("warningCountNum").textContent = warningCount;
+    const pill = document.getElementById("warningCounterPill");
+    if (warningCount >= MAX_WARNINGS) {
+      pill.className = "proctor-pill bg-danger text-white";
+    } else if (warningCount >= 3) {
+      pill.className = "proctor-pill bg-danger bg-opacity-75 text-white";
+    } else if (warningCount >= 1) {
+      pill.className = "proctor-pill bg-warning text-dark";
+    } else {
+      pill.className = "proctor-pill bg-light text-dark";
+    }
+  }
+
+  function appendMiniLog(msg, isWarning) {
+    const log = document.getElementById("miniViolationLog");
+    if (!log) return;
+    const div = document.createElement("div");
+    div.className = `p-1.5 mb-1 rounded ${isWarning ? "bg-danger bg-opacity-10 text-danger" : "text-muted"}`;
+    div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    log.prepend(div);
+  }
+
+  async function reportProctorEvent(violationType, message, details = "", counted = true) {
+    if (!examActive || examEnded) return;
+
+    // Client-side debounce so simultaneous events from a single focus-loss don't double-fire
+    const focusTypes = ["tab_switch", "window_blur", "window_hidden", "fullscreen_exit"];
+    const now = Date.now();
+    if (counted && focusTypes.includes(violationType) && (now - lastViolationClientTs) < 2200) {
+      return;
+    }
+    if (counted) lastViolationClientTs = now;
+
+    try {
+      const res = await fetch(`/api/tests/${TEST_ID}/proctor-event`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          violation_type: violationType,
+          message: message,
+          details: details,
+          counted_as_warning: counted,
+          answers: answersState,
+        }),
+      });
+      const data = await res.json();
+      if (data.debounced) return;
+
+      if (typeof data.warning_count === "number") {
+        warningCount = data.warning_count;
+        updateWarningPill();
+      }
+
+      if (data.terminated) {
+        triggerTerminationUI(data.message || `Warning ${MAX_WARNINGS}/${MAX_WARNINGS}: Maximum warning limit reached. Your test has been terminated.`);
+        return;
+      }
+
+      if (counted && data.message) {
+        appendMiniLog(data.message, true);
+        if (violationType === "camera_disconnected") {
+          const camWarnEl = document.getElementById("cameraOverlayWarning");
+          if (camWarnEl) {
+            camWarnEl.textContent = data.message;
+            camWarnEl.classList.remove("d-none");
+          }
+        } else {
+          showWarningOverlay(data.message, violationType === "fullscreen_exit");
+        }
+      } else if (message) {
+        appendMiniLog(message, false);
+      }
+    } catch (e) {
+      // network error fallback
+    }
+  }
+
+  function showWarningOverlay(message, needsFullscreen) {
+    document.getElementById("warningOverlayTitle").textContent = `Warning ${warningCount}/${MAX_WARNINGS}`;
+    document.getElementById("warningOverlayMessage").textContent = message;
+    document.getElementById("warningOverlayHint").textContent = needsFullscreen
+      ? "Full-screen mode was exited. Click below to acknowledge this warning and re-enter full-screen."
+      : "Acknowledge this warning to continue your examination.";
+    document.getElementById("warningOverlay").classList.remove("d-none");
+  }
+
+  async function acknowledgeWarningAndResume() {
+    document.getElementById("warningOverlay").classList.add("d-none");
+    isFocusLost = false;
+    if (REQUIRE_FULLSCREEN && !document.fullscreenElement) {
+      await tryEnterFullscreen();
+    }
+  }
+
+  function triggerTerminationUI(msg) {
+    examEnded = true;
+    examActive = false;
+    stopIntervalsAndStreams();
+    document.getElementById("warningOverlay").classList.add("d-none");
+    document.getElementById("cameraOverlay").classList.add("d-none");
+    document.getElementById("terminatedOverlayMsg").textContent = msg;
+    document.getElementById("terminatedOverlay").classList.remove("d-none");
+  }
+
+  function startTimersAndMonitoring() {
+    // 1. Countdown Timer
+    const timerText = document.getElementById("examTimerText");
+    const timerPill = document.getElementById("examTimerPill");
+    const renderTimer = () => {
+      const m = Math.floor(remainingSeconds / 60);
+      const s = remainingSeconds % 60;
+      timerText.textContent = `${m}:${s < 10 ? "0" : ""}${s}`;
+      timerPill.classList.toggle("urgent", remainingSeconds <= 120);
+    };
+    renderTimer();
+
+    countdownInterval = setInterval(() => {
+      if (!examActive || examEnded) return;
+      remainingSeconds = Math.max(0, remainingSeconds - 1);
+      renderTimer();
+      if (remainingSeconds <= 0) {
+        submitTestNow("Time limit expired — auto-submitted.");
+      }
+    }, 1000);
+
+    // 2. Backend Heartbeat (every 10 seconds)
+    heartbeatInterval = setInterval(async () => {
+      if (!examActive || examEnded) return;
+      try {
+        const res = await fetch(`/api/tests/${TEST_ID}/heartbeat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fullscreen_active: Boolean(document.fullscreenElement),
+            camera_connected: Boolean(cameraStream && cameraStream.getVideoTracks().some(t => t.readyState === "live")),
+          }),
+        });
+        const data = await res.json();
+        if (data.attempt_status && data.attempt_status !== "Active") {
+          window.location.href = data.redirect_url || `/tests/${TEST_ID}/results`;
+          return;
+        }
+        if (typeof data.remaining_seconds === "number") {
+          remainingSeconds = data.remaining_seconds;
+        }
+      } catch (e) {}
+    }, 10000);
+
+    // 3. Camera health check (every 3 seconds)
+    if (REQUIRE_CAMERA) {
+      cameraWatchInterval = setInterval(() => {
+        if (!examActive || examEnded) return;
+        const tracks = cameraStream ? cameraStream.getVideoTracks() : [];
+        const live = tracks.some(t => t.readyState === "live" && t.enabled);
+        if (!live && document.getElementById("cameraOverlay").classList.contains("d-none")) {
+          handleCameraDisconnected("Camera feed stopped or revoked.");
+        }
+      }, 3000);
+    }
+
+    if (!PROCTORING_ENABLED) return;
+
+    // 4. Fullscreen Exit Detection
+    document.addEventListener("fullscreenchange", () => {
+      if (!examActive || examEnded) return;
+      const inFs = Boolean(document.fullscreenElement);
+      updateFullscreenBadge(inFs);
+      if (REQUIRE_FULLSCREEN && !inFs) {
+        reportProctorEvent("fullscreen_exit", "Full-screen mode exited.", "Student exited browser full-screen.");
+      }
+    });
+
+    // 5. Tab Switching & Window Hidden Detection (with continuous-loss guard)
+    document.addEventListener("visibilitychange", () => {
+      if (!examActive || examEnded) return;
+      if (document.hidden && !isFocusLost) {
+        isFocusLost = true;
+        reportProctorEvent("tab_switch", "Tab switching detected. Please remain on the examination page.", "document.hidden became true");
+      } else if (!document.hidden && document.hasFocus()) {
+        isFocusLost = false;
+      }
+    });
+
+    window.addEventListener("blur", () => {
+      if (!examActive || examEnded) return;
+      if (!isFocusLost) {
+        isFocusLost = true;
+        reportProctorEvent("window_blur", "Browser window focus lost.", "window.blur fired");
+      }
+    });
+
+    window.addEventListener("focus", () => {
+      if (!document.hidden) {
+        isFocusLost = false;
+      }
+    });
+
+    // 6. Copy, Cut, Paste, Right-Click & Drag-Drop Restrictions
+    ["copy", "cut", "paste"].forEach(evtName => {
+      document.addEventListener(evtName, (e) => {
+        if (!examActive || examEnded) return;
+        e.preventDefault();
+        reportProctorEvent("copy_paste", "Restricted copy-paste activity detected.", `Event: ${evtName}`);
+      });
+    });
+
+    document.addEventListener("contextmenu", (e) => {
+      if (!examActive || examEnded) return;
+      e.preventDefault();
+      reportProctorEvent("context_menu", "Right-click / context menu is disabled during the exam.", "contextmenu blocked");
+    });
+
+    ["dragstart", "drop"].forEach(evtName => {
+      document.addEventListener(evtName, (e) => {
+        if (!examActive || examEnded) return;
+        e.preventDefault();
+        reportProctorEvent("drag_drop", "Drag-and-drop operation is restricted during the exam.", `Event: ${evtName}`);
+      });
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (!examActive || examEnded) return;
+      const key = (e.key || "").toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && ["c", "v", "x", "u"].includes(key)) {
+        e.preventDefault();
+        reportProctorEvent("copy_paste", "Restricted copy-paste activity detected.", `Shortcut: Ctrl/Cmd+${key.toUpperCase()}`);
+      } else if (e.key === "F12" || (mod && e.shiftKey && ["i", "j", "c"].includes(key))) {
+        e.preventDefault();
+        reportProctorEvent("copy_paste", "Restricted developer-tools shortcut detected.", `Shortcut: ${e.key}`);
+      } else if (e.key === "PrintScreen") {
+        // Browsers cannot block OS-level PrintScreen; log limitation honestly
+        reportProctorEvent("restriction_note", "PrintScreen key pressed (browser cannot block OS-level screenshots).", "", false);
+      }
+    });
+  }
+
+  function stopIntervalsAndStreams() {
+    clearInterval(countdownInterval);
+    clearInterval(heartbeatInterval);
+    clearInterval(cameraWatchInterval);
+    if (cameraStream) {
+      cameraStream.getTracks().forEach(t => t.stop());
+    }
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  function openSubmitConfirm() {
+    const unanswered = questions.filter(q => !isQuestionAnswered(q)).map((q, i) => questions.indexOf(q) + 1);
+    const box = document.getElementById("unansweredWarningBox");
+    if (unanswered.length > 0) {
+      box.classList.remove("d-none");
+      box.textContent = `You have ${unanswered.length} unanswered question(s): Q${unanswered.join(", Q")}.`;
+    } else {
+      box.classList.add("d-none");
+    }
+    const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("submitConfirmModal"));
+    modal.show();
+  }
+
+  async function submitTestNow(reason = "Submitted by student.") {
+    if (examEnded) return;
+    examEnded = true;
+    examActive = false;
+
+    const btn = document.getElementById("confirmFinalSubmitBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Submitting...';
+    }
+
+    try {
+      const res = await fetch(`/api/tests/${TEST_ID}/submit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ answers: answersState, reason }),
+      });
+      const data = await res.json();
+      stopIntervalsAndStreams();
+      window.location.href = data.redirect_url || `/tests/${TEST_ID}/results`;
+    } catch (err) {
+      examEnded = false;
+      examActive = true;
+      if (btn) btn.disabled = false;
+      alert("Network error submitting test. Please try again.");
+    }
+  }
+</script>
+{% endblock %}

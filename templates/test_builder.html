@@ -1,0 +1,617 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'edit' %}Edit Test{% else %}Create Proctored Test{% endif %} — AI SmartClass{% endblock %}
+
+{% block extra_css %}
+<style>
+  .builder-card {
+    background: var(--bs-card-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 18px;
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  }
+  .q-item-card {
+    background: var(--bs-tertiary-bg, #f8fafc);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 16px;
+    padding: 1.25rem;
+    margin-bottom: 1rem;
+  }
+  .student-pick-list {
+    max-height: 230px;
+    overflow-y: auto;
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 12px;
+    padding: 0.5rem;
+  }
+  .code-textarea {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.85rem;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 1080px;">
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <a href="{{ url_for('tests_hub') }}" class="text-decoration-none small fw-semibold text-primary">
+        <i class="fas fa-arrow-left me-1"></i> Back to Tests Hub
+      </a>
+      <h1 class="h2 fw-bold mt-1 mb-0">
+        {% if mode == 'edit' %}Edit Assessment{% else %}Create New Proctored Test{% endif %}
+      </h1>
+      <p class="text-muted small mb-0">Configure MCQ (single/multi), Q&amp;A, and Coding problems with proctoring policies.</p>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+      <span class="badge bg-primary-subtle text-primary fs-6 px-3 py-2 rounded-pill" id="liveMarksBadge">
+        Total Marks: 0
+      </span>
+    </div>
+  </div>
+
+  {% if mode == 'edit' and has_attempts %}
+  <div class="alert alert-warning rounded-4 border-0 shadow-sm mb-4">
+    <i class="fas fa-lock me-2"></i>
+    <strong>Questions Locked:</strong> Students have already started or submitted attempts for this test. You can still update test metadata, deadlines, and assigned students, while existing questions remain preserved.
+  </div>
+  {% endif %}
+
+  <form id="testBuilderForm">
+    <!-- Section 1: Test Details -->
+    <div class="builder-card">
+      <h5 class="fw-bold mb-3"><i class="fas fa-sliders text-primary me-2"></i>1. Test Configuration &amp; Schedule</h5>
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label class="form-label fw-semibold">Test Title <span class="text-danger">*</span></label>
+          <input type="text" class="form-control" id="testTitle" required placeholder="e.g., Midterm Data Structures & Algorithms"
+                 value="{{ test.title if test else '' }}">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label fw-semibold">Subject</label>
+          <input type="text" class="form-control" id="testSubject" placeholder="e.g., Computer Science"
+                 value="{{ test.subject if test else '' }}">
+        </div>
+        <div class="col-md-3">
+          <label class="form-label fw-semibold">Duration (Minutes) <span class="text-danger">*</span></label>
+          <input type="number" class="form-control" id="testDuration" min="1" max="360" required
+                 value="{{ test.duration_minutes if test else 45 }}">
+        </div>
+
+        <div class="col-md-4">
+          <label class="form-label fw-semibold">Start Date &amp; Time</label>
+          <input type="datetime-local" class="form-control" id="testStartDate"
+                 value="{{ test.start_date if test else '' }}">
+          <div class="form-text">Leave blank to make active immediately.</div>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label fw-semibold">Deadline Date &amp; Time</label>
+          <input type="datetime-local" class="form-control" id="testDeadline"
+                 value="{{ test.deadline if test else '' }}">
+          <div class="form-text">Tests past deadline are marked Missed.</div>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label fw-semibold">Total Marks</label>
+          <input type="number" step="0.5" min="1" class="form-control" id="testTotalMarks"
+                 value="{{ test.total_marks if test else '' }}" placeholder="Auto-summed from questions">
+        </div>
+
+        <div class="col-md-6">
+          <label class="form-label fw-semibold">Description</label>
+          <textarea class="form-control" id="testDescription" rows="2" placeholder="Brief summary of topics covered...">{{ test.description if test else '' }}</textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label fw-semibold">Exam Instructions for Students</label>
+          <textarea class="form-control" id="testInstructions" rows="2" placeholder="Read carefully before starting. Camera and full-screen mode are required...">{{ test.instructions if test else 'Keep your camera enabled, stay in full-screen mode, and do not switch tabs or copy content. Reaching 5 warnings will automatically terminate your test.' }}</textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 2: Assignment & Proctoring Policy -->
+    <div class="row g-4 mb-4">
+      <div class="col-lg-6">
+        <div class="builder-card h-100 mb-0">
+          <h5 class="fw-bold mb-3"><i class="fas fa-users text-success me-2"></i>2. Assign To</h5>
+          <div class="btn-group w-100 mb-3" role="group">
+            <input type="radio" class="btn-check" name="assignScope" id="scopeClassroom" value="classroom"
+                   {% if not test or test.assignment_scope != 'selected' %}checked{% endif %}>
+            <label class="btn btn-outline-primary fw-semibold" for="scopeClassroom">
+              <i class="fas fa-chalkboard me-1"></i> Entire Classroom
+            </label>
+            <input type="radio" class="btn-check" name="assignScope" id="scopeSelected" value="selected"
+                   {% if test and test.assignment_scope == 'selected' %}checked{% endif %}>
+            <label class="btn btn-outline-primary fw-semibold" for="scopeSelected">
+              <i class="fas fa-user-check me-1"></i> Selected Students
+            </label>
+          </div>
+
+          <div id="classroomScopeBox">
+            <label class="form-label fw-semibold">Select Classroom</label>
+            <select class="form-select" id="testClassroomId">
+              <option value="">-- Choose a classroom --</option>
+              {% for c in classrooms %}
+              <option value="{{ c.id }}" {% if test and test.classroom_id == c.id %}selected{% endif %}>
+                {{ c.class_name }} ({{ c.class_code }})
+              </option>
+              {% endfor %}
+            </select>
+            {% if not classrooms %}
+            <div class="form-text text-warning">You have not created a classroom yet. Create one first or assign to selected students.</div>
+            {% endif %}
+          </div>
+
+          <div id="selectedStudentsBox" class="d-none">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <label class="form-label fw-semibold mb-0">Pick Students</label>
+              <input type="text" class="form-control form-control-sm w-50" id="studentSearchFilter" placeholder="Filter by name/email...">
+            </div>
+            <div class="student-pick-list" id="studentPickList">
+              {% if students_list %}
+                {% for s in students_list %}
+                <label class="d-flex align-items-center gap-2 p-2 rounded-2 hover-bg-light border-bottom student-pick-row" style="cursor:pointer;">
+                  <input type="checkbox" class="form-check-input student-checkbox" value="{{ s.id }}"
+                         {% if s.id in assigned_student_ids %}checked{% endif %}>
+                  <div class="flex-grow-1 overflow-hidden">
+                    <div class="fw-semibold small text-truncate">{{ s.name }}</div>
+                    <div class="text-muted" style="font-size:0.72rem;">{{ s.email }} • {{ s.class_names|join(', ') }}</div>
+                  </div>
+                </label>
+                {% endfor %}
+              {% else %}
+                <div class="text-center text-muted small py-4">No enrolled students found across your classrooms yet.</div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6">
+        <div class="builder-card h-100 mb-0">
+          <h5 class="fw-bold mb-3"><i class="fas fa-shield-halved text-danger me-2"></i>3. Proctoring &amp; Anti-Cheating Rules</h5>
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="proctoringEnabled"
+                   {% if not test or test.proctoring_enabled %}checked{% endif %}>
+            <label class="form-check-label fw-semibold" for="proctoringEnabled">Enable Browser Exam Proctoring</label>
+            <div class="form-text">Detects tab switches, window focus loss, copy-paste, and context-menu actions.</div>
+          </div>
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="requireFullscreen"
+                   {% if not test or test.require_fullscreen %}checked{% endif %}>
+            <label class="form-check-label fw-semibold" for="requireFullscreen">Require Full-Screen Mode</label>
+            <div class="form-text">Exits from full-screen count as warnings and require re-entry to continue.</div>
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="requireCamera"
+                   {% if not test or test.require_camera %}checked{% endif %}>
+            <label class="form-check-label fw-semibold" for="requireCamera">Require Live Camera Verification (No Recording)</label>
+            <div class="form-text">Students must grant camera access before starting; interruptions are logged.</div>
+          </div>
+          <div class="row align-items-center">
+            <div class="col-6">
+              <label class="form-label fw-semibold mb-0">Maximum Warnings Before Auto-Termination</label>
+            </div>
+            <div class="col-6">
+              <input type="number" class="form-control" id="maxWarnings" min="1" max="10"
+                     value="{{ test.max_warnings if test else 5 }}">
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 3: Question Builder -->
+    <div class="builder-card">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+          <h5 class="fw-bold mb-0"><i class="fas fa-list-check text-primary me-2"></i>4. Test Questions</h5>
+          <small class="text-muted">Combine MCQ (Single or Multiple choice), Q&amp;A (Descriptive), and LeetCode-style Coding challenges.</small>
+        </div>
+        {% if not (mode == 'edit' and has_attempts) %}
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-semibold" onclick="addQuestion('mcq')">
+            <i class="fas fa-circle-dot me-1"></i> + Add MCQ
+          </button>
+          <button type="button" class="btn btn-outline-info btn-sm rounded-pill px-3 fw-semibold" onclick="addQuestion('qa')">
+            <i class="fas fa-align-left me-1"></i> + Add Q&amp;A
+          </button>
+          <button type="button" class="btn btn-outline-dark btn-sm rounded-pill px-3 fw-semibold" onclick="addQuestion('coding')">
+            <i class="fas fa-code me-1"></i> + Add Coding
+          </button>
+        </div>
+        {% endif %}
+      </div>
+
+      <div id="questionsList"></div>
+
+      <div id="emptyQuestionsHint" class="text-center py-4 text-muted border rounded-4 d-none">
+        No questions yet. Use the buttons above to add MCQ, Q&amp;A, or Coding questions.
+      </div>
+    </div>
+
+    <div class="d-flex justify-content-end gap-2 mb-5">
+      <a href="{{ url_for('tests_hub') }}" class="btn btn-outline-secondary rounded-pill px-4">Cancel</a>
+      <button type="submit" class="btn btn-primary btn-lg rounded-pill px-5 fw-bold shadow" id="saveTestBtn">
+        <i class="fas fa-save me-2"></i>{% if mode == 'edit' %}Save Changes{% else %}Create &amp; Assign Test{% endif %}
+      </button>
+    </div>
+  </form>
+</div>
+
+<script id="initialQuestionsData" type="application/json">{{ questions | tojson if questions else '[]' }}</script>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  const builderMode = "{{ mode }}";
+  const testId = Number("{{ test.id if test else 0 }}");
+  const questionsLocked = "{{ 'true' if (mode == 'edit' and has_attempts) else 'false' }}" === "true";
+  let questionsState = [];
+
+  try {
+    questionsState = JSON.parse(document.getElementById("initialQuestionsData").textContent || "[]");
+  } catch (e) {
+    questionsState = [];
+  }
+
+  if (builderMode === "create" && questionsState.length === 0) {
+    questionsState.push({
+      question_type: "mcq",
+      question_text: "",
+      marks: 2,
+      mcq_multiple: false,
+      options: ["", "", "", ""],
+      correct_answers: [],
+    });
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function updateScopeVisibility() {
+    const isClassroom = document.getElementById("scopeClassroom").checked;
+    document.getElementById("classroomScopeBox").classList.toggle("d-none", !isClassroom);
+    document.getElementById("selectedStudentsBox").classList.toggle("d-none", isClassroom);
+  }
+
+  document.getElementById("scopeClassroom").addEventListener("change", updateScopeVisibility);
+  document.getElementById("scopeSelected").addEventListener("change", updateScopeVisibility);
+  updateScopeVisibility();
+
+  const searchInput = document.getElementById("studentSearchFilter");
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      const q = searchInput.value.toLowerCase().trim();
+      document.querySelectorAll(".student-pick-row").forEach(row => {
+        row.classList.toggle("d-none", q && !row.textContent.toLowerCase().includes(q));
+      });
+    });
+  }
+
+  function recalcTotalMarks() {
+    const sum = questionsState.reduce((acc, q) => acc + (parseFloat(q.marks) || 0), 0);
+    document.getElementById("liveMarksBadge").textContent = `Total Marks: ${Math.round(sum * 100) / 100}`;
+    const totalInput = document.getElementById("testTotalMarks");
+    if (totalInput && !totalInput.dataset.manualEdited) {
+      totalInput.value = Math.round(sum * 100) / 100;
+    }
+  }
+
+  document.getElementById("testTotalMarks").addEventListener("input", function () {
+    this.dataset.manualEdited = this.value.trim() ? "1" : "";
+  });
+
+  function addQuestion(type) {
+    if (questionsLocked) return;
+    if (type === "mcq") {
+      questionsState.push({
+        question_type: "mcq",
+        question_text: "",
+        marks: 2,
+        mcq_multiple: false,
+        options: ["", "", "", ""],
+        correct_answers: [],
+      });
+    } else if (type === "qa") {
+      questionsState.push({
+        question_type: "qa",
+        question_text: "",
+        marks: 5,
+        qa_expected_answer: "",
+      });
+    } else {
+      questionsState.push({
+        question_type: "coding",
+        question_text: "",
+        marks: 10,
+        coding_problem: {
+          title: "",
+          difficulty: "Medium",
+          constraints: "1 <= N <= 10^5",
+          sample_input: "",
+          sample_output: "",
+          languages: ["python", "javascript", "cpp", "java"],
+          starter_code: {
+            python: "import sys\n\ndef solve():\n    data = sys.stdin.read().strip()\n    # Write your solution\n    print(data)\n\nif __name__ == '__main__':\n    solve()\n"
+          },
+          test_cases: [
+            { input: "", expected_output: "", is_hidden: false }
+          ]
+        }
+      });
+    }
+    renderQuestions();
+  }
+
+  function removeQuestion(idx) {
+    if (questionsLocked) return;
+    questionsState.splice(idx, 1);
+    renderQuestions();
+  }
+
+  function addMcqOption(qIdx) {
+    questionsState[qIdx].options.push("");
+    renderQuestions();
+  }
+
+  function removeMcqOption(qIdx, oIdx) {
+    const q = questionsState[qIdx];
+    if (q.options.length <= 2) return;
+    const removed = q.options[oIdx];
+    q.options.splice(oIdx, 1);
+    q.correct_answers = (q.correct_answers || []).filter(a => a !== removed);
+    renderQuestions();
+  }
+
+  function toggleMcqCorrect(qIdx, oIdx, checked) {
+    const q = questionsState[qIdx];
+    const val = q.options[oIdx];
+    if (!val.trim()) return;
+    if (!q.mcq_multiple) {
+      q.correct_answers = checked ? [val] : [];
+    } else {
+      const set = new Set(q.correct_answers || []);
+      if (checked) set.add(val);
+      else set.delete(val);
+      q.correct_answers = Array.from(set);
+    }
+  }
+
+  function addTestCase(qIdx) {
+    const prob = questionsState[qIdx].coding_problem;
+    prob.test_cases = prob.test_cases || [];
+    prob.test_cases.push({ input: "", expected_output: "", is_hidden: true });
+    renderQuestions();
+  }
+
+  function removeTestCase(qIdx, tcIdx) {
+    const prob = questionsState[qIdx].coding_problem;
+    if (prob.test_cases.length <= 1) return;
+    prob.test_cases.splice(tcIdx, 1);
+    renderQuestions();
+  }
+
+  function renderQuestions() {
+    const container = document.getElementById("questionsList");
+    const emptyHint = document.getElementById("emptyQuestionsHint");
+    emptyHint.classList.toggle("d-none", questionsState.length > 0);
+
+    container.innerHTML = questionsState.map((q, idx) => {
+      const typeLabel = q.question_type === "mcq" ? "MCQ" : (q.question_type === "qa" ? "Q&A / Descriptive" : "Coding / LeetCode");
+      const badgeClass = q.question_type === "mcq" ? "bg-primary" : (q.question_type === "qa" ? "bg-info text-dark" : "bg-dark");
+      const disabledAttr = questionsLocked ? "disabled" : "";
+
+      let bodyHtml = "";
+      if (q.question_type === "mcq") {
+        const inputType = q.mcq_multiple ? "checkbox" : "radio";
+        const optsHtml = (q.options || []).map((opt, oIdx) => {
+          const isChecked = (q.correct_answers || []).includes(opt) && opt.trim() !== "";
+          return `
+            <div class="input-group input-group-sm mb-2">
+              <div class="input-group-text">
+                <input class="form-check-input mt-0" type="${inputType}" name="correct_${idx}"
+                       ${isChecked ? "checked" : ""} ${disabledAttr}
+                       onchange="toggleMcqCorrect(${idx}, ${oIdx}, this.checked)" title="Mark as correct answer">
+              </div>
+              <input type="text" class="form-control" placeholder="Option ${oIdx + 1}" value="${escapeHtml(opt)}" ${disabledAttr}
+                     oninput="const oldVal = questionsState[${idx}].options[${oIdx}]; questionsState[${idx}].options[${oIdx}] = this.value; const cIdx = (questionsState[${idx}].correct_answers||[]).indexOf(oldVal); if (cIdx >= 0) questionsState[${idx}].correct_answers[cIdx] = this.value;">
+              ${q.options.length > 2 && !questionsLocked ? `<button type="button" class="btn btn-outline-danger" onclick="removeMcqOption(${idx}, ${oIdx})"><i class="fas fa-times"></i></button>` : ""}
+            </div>
+          `;
+        }).join("");
+
+        bodyHtml = `
+          <div class="mb-2 d-flex justify-content-between align-items-center">
+            <label class="small fw-semibold">Options (select ${q.mcq_multiple ? "all correct answers" : "the single correct answer"})</label>
+            <div class="form-check form-switch mb-0">
+              <input class="form-check-input" type="checkbox" id="mcqMulti_${idx}" ${q.mcq_multiple ? "checked" : ""} ${disabledAttr}
+                     onchange="questionsState[${idx}].mcq_multiple = this.checked; if(!this.checked && (questionsState[${idx}].correct_answers||[]).length > 1){ questionsState[${idx}].correct_answers = questionsState[${idx}].correct_answers.slice(0,1); } renderQuestions();">
+              <label class="form-check-label small fw-semibold" for="mcqMulti_${idx}">Allow Multiple Selections</label>
+            </div>
+          </div>
+          ${optsHtml}
+          ${!questionsLocked ? `<button type="button" class="btn btn-sm btn-outline-primary rounded-pill" onclick="addMcqOption(${idx})">+ Add Option</button>` : ""}
+        `;
+      } else if (q.question_type === "qa") {
+        bodyHtml = `
+          <label class="form-label small fw-semibold">Reference Answer / Grading Rubric (for Faculty Review)</label>
+          <textarea class="form-control form-control-sm" rows="2" ${disabledAttr}
+                    placeholder="Key points or expected descriptive answer..."
+                    oninput="questionsState[${idx}].qa_expected_answer = this.value">${escapeHtml(q.qa_expected_answer || "")}</textarea>
+        `;
+      } else {
+        const prob = q.coding_problem || {};
+        const langs = prob.languages || ["python"];
+        const testCasesHtml = (prob.test_cases || []).map((tc, tcIdx) => `
+          <div class="p-2 border rounded-3 bg-body mb-2">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="small fw-bold">Test Case #${tcIdx + 1}</span>
+              <div class="d-flex align-items-center gap-3">
+                <label class="small d-flex align-items-center gap-1 mb-0">
+                  <input type="checkbox" class="form-check-input" ${tc.is_hidden ? "checked" : ""} ${disabledAttr}
+                         onchange="questionsState[${idx}].coding_problem.test_cases[${tcIdx}].is_hidden = this.checked">
+                  Hidden Case
+                </label>
+                ${(prob.test_cases || []).length > 1 && !questionsLocked ? `<button type="button" class="btn btn-sm btn-link text-danger p-0" onclick="removeTestCase(${idx}, ${tcIdx})">Remove</button>` : ""}
+              </div>
+            </div>
+            <div class="row g-2">
+              <div class="col-md-6">
+                <textarea class="form-control form-control-sm code-textarea" rows="2" placeholder="Standard Input (stdin)" ${disabledAttr}
+                          oninput="questionsState[${idx}].coding_problem.test_cases[${tcIdx}].input = this.value">${escapeHtml(tc.input)}</textarea>
+              </div>
+              <div class="col-md-6">
+                <textarea class="form-control form-control-sm code-textarea" rows="2" placeholder="Expected Output (stdout)" ${disabledAttr}
+                          oninput="questionsState[${idx}].coding_problem.test_cases[${tcIdx}].expected_output = this.value">${escapeHtml(tc.expected_output)}</textarea>
+              </div>
+            </div>
+          </div>
+        `).join("");
+
+        bodyHtml = `
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Problem Title</label>
+              <input type="text" class="form-control form-control-sm" placeholder="e.g., Two Sum" value="${escapeHtml(prob.title || "")}" ${disabledAttr}
+                     oninput="questionsState[${idx}].coding_problem.title = this.value">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold">Difficulty</label>
+              <select class="form-select form-select-sm" ${disabledAttr}
+                      onchange="questionsState[${idx}].coding_problem.difficulty = this.value">
+                <option value="Easy" ${prob.difficulty === "Easy" ? "selected" : ""}>Easy</option>
+                <option value="Medium" ${(!prob.difficulty || prob.difficulty === "Medium") ? "selected" : ""}>Medium</option>
+                <option value="Hard" ${prob.difficulty === "Hard" ? "selected" : ""}>Hard</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold">Constraints</label>
+              <input type="text" class="form-control form-control-sm" placeholder="1 <= N <= 10^5" value="${escapeHtml(prob.constraints || "")}" ${disabledAttr}
+                     oninput="questionsState[${idx}].coding_problem.constraints = this.value">
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Sample Input</label>
+              <textarea class="form-control form-control-sm code-textarea" rows="2" ${disabledAttr}
+                        oninput="questionsState[${idx}].coding_problem.sample_input = this.value">${escapeHtml(prob.sample_input || "")}</textarea>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold">Sample Output</label>
+              <textarea class="form-control form-control-sm code-textarea" rows="2" ${disabledAttr}
+                        oninput="questionsState[${idx}].coding_problem.sample_output = this.value">${escapeHtml(prob.sample_output || "")}</textarea>
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-semibold">Allowed Languages</label>
+              <div class="d-flex flex-wrap gap-3 small">
+                ${["python", "javascript", "cpp", "java"].map(lang => `
+                  <label class="d-flex align-items-center gap-1">
+                    <input type="checkbox" class="form-check-input" ${langs.includes(lang) ? "checked" : ""} ${disabledAttr}
+                           onchange="const arr = new Set(questionsState[${idx}].coding_problem.languages || ['python']); if(this.checked) arr.add('${lang}'); else arr.delete('${lang}'); questionsState[${idx}].coding_problem.languages = Array.from(arr);">
+                    ${lang.toUpperCase()}
+                  </label>
+                `).join("")}
+              </div>
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-semibold">Starter Code (Python)</label>
+              <textarea class="form-control form-control-sm code-textarea" rows="3" ${disabledAttr}
+                        oninput="questionsState[${idx}].coding_problem.starter_code = questionsState[${idx}].coding_problem.starter_code || {}; questionsState[${idx}].coding_problem.starter_code.python = this.value">${escapeHtml((prob.starter_code && prob.starter_code.python) || "")}</textarea>
+            </div>
+          </div>
+          <div class="mt-2">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <label class="small fw-semibold mb-0">Automated Test Cases (stdin &rarr; stdout)</label>
+              ${!questionsLocked ? `<button type="button" class="btn btn-sm btn-outline-dark rounded-pill" onclick="addTestCase(${idx})">+ Add Test Case</button>` : ""}
+            </div>
+            ${testCasesHtml}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="q-item-card">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+              <span class="badge ${badgeClass} rounded-pill px-3 py-1">Q${idx + 1} • ${typeLabel}</span>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <label class="small fw-semibold mb-0">Marks:</label>
+              <input type="number" step="0.5" min="0.5" class="form-control form-control-sm" style="width: 82px;"
+                     value="${q.marks}" ${disabledAttr}
+                     oninput="questionsState[${idx}].marks = parseFloat(this.value) || 1; recalcTotalMarks();">
+              ${!questionsLocked ? `<button type="button" class="btn btn-sm btn-outline-danger rounded-pill" onclick="removeQuestion(${idx})"><i class="fas fa-trash"></i></button>` : ""}
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">${q.question_type === "coding" ? "Problem Statement" : "Question Text"} <span class="text-danger">*</span></label>
+            <textarea class="form-control" rows="${q.question_type === 'coding' ? 3 : 2}" ${disabledAttr}
+                      placeholder="Enter the question or problem statement..."
+                      oninput="questionsState[${idx}].question_text = this.value">${escapeHtml(q.question_text)}</textarea>
+          </div>
+          ${bodyHtml}
+        </div>
+      `;
+    }).join("");
+
+    recalcTotalMarks();
+  }
+
+  renderQuestions();
+
+  document.getElementById("testBuilderForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("saveTestBtn");
+    btn.disabled = true;
+    const origText = btn.innerHTML;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Saving...';
+
+    const scope = document.getElementById("scopeClassroom").checked ? "classroom" : "selected";
+    const selectedStudents = Array.from(document.querySelectorAll(".student-checkbox:checked")).map(cb => Number(cb.value));
+
+    const payload = {
+      title: document.getElementById("testTitle").value.trim(),
+      subject: document.getElementById("testSubject").value.trim(),
+      description: document.getElementById("testDescription").value.trim(),
+      instructions: document.getElementById("testInstructions").value.trim(),
+      duration_minutes: Number(document.getElementById("testDuration").value || 30),
+      total_marks: Number(document.getElementById("testTotalMarks").value || 0),
+      start_date: document.getElementById("testStartDate").value,
+      deadline: document.getElementById("testDeadline").value,
+      assignment_scope: scope,
+      classroom_id: scope === "classroom" ? document.getElementById("testClassroomId").value : null,
+      selected_students: selectedStudents,
+      proctoring_enabled: document.getElementById("proctoringEnabled").checked,
+      require_fullscreen: document.getElementById("requireFullscreen").checked,
+      require_camera: document.getElementById("requireCamera").checked,
+      max_warnings: Number(document.getElementById("maxWarnings").value || 5),
+      questions: questionsState,
+    };
+
+    const url = builderMode === "edit" ? `/faculty/tests/${testId}/edit` : `/faculty/tests/create`;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || data.status !== "ok") {
+        alert(data.message || "Could not save test.");
+        btn.disabled = false;
+        btn.innerHTML = origText;
+        return;
+      }
+      window.location.href = data.redirect_url || "/tests";
+    } catch (err) {
+      alert("Network error while saving test.");
+      btn.disabled = false;
+      btn.innerHTML = origText;
+    }
+  });
+</script>
+{% endblock %}

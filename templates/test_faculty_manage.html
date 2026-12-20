@@ -1,0 +1,533 @@
+{% extends "base.html" %}
+{% block title %}{{ test.title }} — Manage &amp; Proctoring{% endblock %}
+
+{% block extra_css %}
+<style>
+  .manage-header {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #2563eb 100%);
+    color: #ffffff;
+    border-radius: 20px;
+    padding: 2rem;
+    margin-bottom: 1.5rem;
+  }
+  .proctor-live-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #22c55e;
+    display: inline-block;
+    animation: pulseLive 1.4s infinite;
+  }
+  @keyframes pulseLive {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(1.25); }
+  }
+  .manage-card {
+    background: var(--bs-card-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 16px;
+    padding: 1.35rem;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-4">
+
+  <div class="manage-header d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
+    <div>
+      <a href="{{ url_for('tests_hub') }}" class="text-white text-opacity-75 text-decoration-none small fw-semibold">
+        <i class="fas fa-arrow-left me-1"></i> Back to Tests Hub
+      </a>
+      <div class="d-flex flex-wrap align-items-center gap-2 mt-2 mb-1">
+        <span class="badge bg-white text-dark fw-bold rounded-pill px-3">{{ window_state }}</span>
+        {% if test.class_name %}
+        <span class="badge bg-white bg-opacity-25 text-white rounded-pill px-3">{{ test.class_name }}</span>
+        {% endif %}
+        {% if test.results_published %}
+        <span class="badge bg-success rounded-pill px-3"><i class="fas fa-check-double me-1"></i>Results Published</span>
+        {% endif %}
+      </div>
+      <h1 class="h2 fw-bold mb-1">{{ test.title }}</h1>
+      <p class="mb-0 text-white text-opacity-75 small">
+        {{ test.subject or 'General' }} • {{ test.duration_minutes }} mins • {{ test.total_marks }} Marks
+        • Start: {{ start_display or 'Immediate' }} • Deadline: {{ deadline_display or 'None' }}
+      </p>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2">
+      {% if window_state == 'Active' %}
+      <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=test.id) }}" class="d-inline"
+            onsubmit="return confirm('End this live test now? Any active student attempts will be auto-submitted.');">
+        <input type="hidden" name="action" value="end">
+        <input type="hidden" name="next" value="{{ url_for('faculty_test_manage', test_id=test.id) }}">
+        <button type="submit" class="btn btn-warning text-dark rounded-pill px-3 fw-bold">
+          <i class="fas fa-stop me-1"></i> End Test
+        </button>
+      </form>
+      {% elif window_state == 'Upcoming' %}
+      <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=test.id) }}" class="d-inline">
+        <input type="hidden" name="action" value="activate">
+        <input type="hidden" name="next" value="{{ url_for('faculty_test_manage', test_id=test.id) }}">
+        <button type="submit" class="btn btn-info text-dark rounded-pill px-3 fw-bold">
+          <i class="fas fa-play me-1"></i> Start Test Now
+        </button>
+      </form>
+      {% else %}
+      <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=test.id) }}" class="d-inline">
+        <input type="hidden" name="action" value="reactivate">
+        <input type="hidden" name="next" value="{{ url_for('faculty_test_manage', test_id=test.id) }}">
+        <button type="submit" class="btn btn-outline-light rounded-pill px-3 fw-bold">
+          <i class="fas fa-rotate-right me-1"></i> Re-Activate Test
+        </button>
+      </form>
+      {% endif %}
+      <a href="{{ url_for('faculty_test_edit', test_id=test.id) }}" class="btn btn-outline-light rounded-pill px-3">
+        <i class="fas fa-pen me-1"></i> Edit Test
+      </a>
+      <a href="{{ url_for('faculty_test_export_report', test_id=test.id) }}" class="btn btn-outline-light rounded-pill px-3">
+        <i class="fas fa-download me-1"></i> Export Violation Report
+      </a>
+      <form method="POST" action="{{ url_for('faculty_test_publish_results', test_id=test.id) }}" class="d-inline">
+        <button type="submit" class="btn btn-success rounded-pill px-4 fw-bold shadow-sm">
+          <i class="fas fa-bullhorn me-1"></i> {% if test.results_published %}Re-publish Results{% else %}Publish Results{% endif %}
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- KPI Summary -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-2">
+      <div class="manage-card text-center">
+        <small class="text-muted text-uppercase fw-semibold">Assigned</small>
+        <div class="h3 fw-bold mb-0">{{ stats.assigned }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="manage-card text-center">
+        <small class="text-muted text-uppercase fw-semibold">Active Now</small>
+        <div class="h3 fw-bold mb-0 text-primary" id="kpiActiveCount">{{ stats.active }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="manage-card text-center">
+        <small class="text-muted text-uppercase fw-semibold">Submitted</small>
+        <div class="h3 fw-bold mb-0 text-success" id="kpiSubmittedCount">{{ stats.submitted }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="manage-card text-center">
+        <small class="text-muted text-uppercase fw-semibold">Terminated</small>
+        <div class="h3 fw-bold mb-0 text-danger" id="kpiTerminatedCount">{{ stats.terminated }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="manage-card text-center">
+        <small class="text-muted text-uppercase fw-semibold">Total Warnings</small>
+        <div class="h3 fw-bold mb-0 text-warning" id="kpiWarningsCount">{{ stats.total_warnings }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="manage-card text-center">
+        <small class="text-muted text-uppercase fw-semibold">Avg Score</small>
+        <div class="h3 fw-bold mb-0">{{ stats.avg_score }}</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Navigation Tabs -->
+  <ul class="nav nav-pills mb-4 gap-2" id="manageTabs" role="tablist">
+    <li class="nav-item">
+      <button class="nav-link rounded-pill px-4 fw-semibold {% if active_tab == 'submissions' %}active{% endif %}"
+              data-bs-toggle="pill" data-bs-target="#tabSubmissions" type="button">
+        <i class="fas fa-users-viewfinder me-1"></i> Submissions &amp; Marks
+      </button>
+    </li>
+    <li class="nav-item">
+      <button class="nav-link rounded-pill px-4 fw-semibold {% if active_tab == 'proctoring' %}active{% endif %}"
+              data-bs-toggle="pill" data-bs-target="#tabProctoring" type="button">
+        <span class="proctor-live-dot me-1"></span> Live Proctoring Monitor
+      </button>
+    </li>
+    <li class="nav-item">
+      <button class="nav-link rounded-pill px-4 fw-semibold {% if active_tab == 'violations' %}active{% endif %}"
+              data-bs-toggle="pill" data-bs-target="#tabViolations" type="button">
+        <i class="fas fa-shield-exclamation me-1"></i> Violation Report ({{ violations|length }})
+      </button>
+    </li>
+    <li class="nav-item">
+      <button class="nav-link rounded-pill px-4 fw-semibold {% if active_tab == 'questions' %}active{% endif %}"
+              data-bs-toggle="pill" data-bs-target="#tabQuestions" type="button">
+        <i class="fas fa-list-ol me-1"></i> Questions ({{ questions|length }})
+      </button>
+    </li>
+  </ul>
+
+  <div class="tab-content">
+    <!-- Tab 1: Submissions & Marks -->
+    <div class="tab-pane fade {% if active_tab == 'submissions' %}show active{% endif %}" id="tabSubmissions">
+      <div class="manage-card">
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Status</th>
+                <th>Camera</th>
+                <th>Warnings</th>
+                <th>Tab / FS / Copy</th>
+                <th>Score</th>
+                <th>Submitted / Ended</th>
+                <th class="text-end">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for r in roster %}
+              <tr>
+                <td>
+                  <div class="fw-bold">{{ r.student_name }}</div>
+                  <small class="text-muted">{{ r.student_email }}</small>
+                </td>
+                <td>
+                  {% if r.status == STATUS_TERMINATED %}
+                  <span class="badge bg-danger text-wrap text-start">{{ r.status }}</span>
+                  {% elif r.status == 'Evaluated' %}
+                  <span class="badge bg-success">{{ r.status }}</span>
+                  {% elif r.status == 'Submitted' %}
+                  <span class="badge bg-primary">{{ r.status }}</span>
+                  {% elif r.status == 'Active' %}
+                  <span class="badge bg-info text-dark">Active</span>
+                  {% elif r.status == 'Missed' %}
+                  <span class="badge bg-secondary">{{ r.status }}</span>
+                  {% else %}
+                  <span class="badge bg-light text-dark border">{{ r.status }}</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if r.camera_permission == 'granted' and r.camera_connected %}
+                  <span class="badge bg-success-subtle text-success"><i class="fas fa-video me-1"></i>Active</span>
+                  {% elif r.camera_permission == 'interrupted' or (r.attempt_id and not r.camera_connected and r.camera_permission == 'granted') %}
+                  <span class="badge bg-danger-subtle text-danger"><i class="fas fa-video-slash me-1"></i>Interrupted</span>
+                  {% elif r.camera_permission == 'denied' %}
+                  <span class="badge bg-danger">Denied</span>
+                  {% else %}
+                  <span class="badge bg-secondary-subtle text-secondary">{{ r.camera_permission }}</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <span class="badge {% if r.warning_count >= r.max_warnings %}bg-danger{% elif r.warning_count >= 3 %}bg-warning text-dark{% else %}bg-light text-dark border{% endif %}">
+                    {{ r.warning_count }} / {{ r.max_warnings }}
+                  </span>
+                </td>
+                <td class="small text-muted">
+                  Tab: <strong>{{ r.tab_switches }}</strong> •
+                  FS: <strong>{{ r.fullscreen_exits }}</strong> •
+                  Copy: <strong>{{ r.copy_attempts }}</strong>
+                </td>
+                <td>
+                  {% if r.attempt_id %}
+                  <span class="fw-bold">{{ r.total_score }}</span> / {{ r.max_marks }}
+                  {% else %}
+                  <span class="text-muted">—</span>
+                  {% endif %}
+                </td>
+                <td class="small text-muted">{{ r.ended_at or r.started_at or 'Not started' }}</td>
+                <td class="text-end">
+                  {% if r.attempt_id %}
+                  <a href="{{ url_for('faculty_test_evaluate', test_id=test.id, attempt_id=r.attempt_id) }}"
+                     class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
+                    <i class="fas fa-clipboard-check me-1"></i> Evaluate / Review
+                  </a>
+                  {% else %}
+                  <span class="small text-muted">No attempt</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 2: Live Proctoring Monitor -->
+    <div class="tab-pane fade {% if active_tab == 'proctoring' %}show active{% endif %}" id="tabProctoring">
+      <div class="row g-4">
+        <div class="col-lg-8">
+          <div class="manage-card">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <div>
+                <h5 class="fw-bold mb-0"><span class="proctor-live-dot me-2"></span>Live Student Exam Monitoring</h5>
+                <small class="text-muted">Auto-refreshes every 4 seconds • Last sync: <span id="proctorSyncTime">Now</span></small>
+              </div>
+              <button type="button" class="btn btn-sm btn-outline-primary rounded-pill" onclick="refreshProctoringFeed()">
+                <i class="fas fa-sync-alt me-1"></i> Refresh
+              </button>
+            </div>
+            <div class="table-responsive">
+              <table class="table align-middle mb-0" id="liveProctorTable">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Status</th>
+                    <th>Started / Remaining</th>
+                    <th>Camera</th>
+                    <th>Warnings</th>
+                    <th>History</th>
+                  </tr>
+                </thead>
+                <tbody id="liveProctorTbody">
+                  {% for r in roster %}
+                  <tr>
+                    <td>
+                      <div class="fw-bold">{{ r.student_name }}</div>
+                      <small class="text-muted">{{ r.student_email }}</small>
+                    </td>
+                    <td><span class="badge {% if r.status == STATUS_TERMINATED %}bg-danger{% elif r.status == 'Active' %}bg-info text-dark{% else %}bg-secondary{% endif %}">{{ r.status }}</span></td>
+                    <td class="small">
+                      <div>Start: {{ r.started_at or '—' }}</div>
+                      {% if r.status == 'Active' %}
+                      <div class="fw-bold text-primary">{{ (r.remaining_seconds // 60) }}m {{ (r.remaining_seconds % 60) }}s left</div>
+                      {% endif %}
+                    </td>
+                    <td>
+                      {% if r.camera_connected %}
+                      <span class="badge bg-success-subtle text-success">Connected</span>
+                      {% else %}
+                      <span class="badge bg-secondary-subtle text-secondary">{{ r.camera_permission }}</span>
+                      {% endif %}
+                    </td>
+                    <td>
+                      <span class="badge {% if r.warning_count >= r.max_warnings %}bg-danger{% elif r.warning_count > 0 %}bg-warning text-dark{% else %}bg-success-subtle text-success{% endif %}">
+                        {{ r.warning_count }}/{{ r.max_warnings }}
+                      </span>
+                    </td>
+                    <td class="small">
+                      Tab: {{ r.tab_switches }} | FS: {{ r.fullscreen_exits }} | Cam: {{ r.camera_drops }}
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-4">
+          <div class="manage-card">
+            <h5 class="fw-bold mb-3"><i class="fas fa-bell text-danger me-2"></i>Live Violation Feed</h5>
+            <div id="liveViolationFeed" style="max-height: 460px; overflow-y: auto;">
+              {% if violations %}
+                {% for v in violations[:20] %}
+                <div class="p-2.5 mb-2 rounded-3 border {% if v.counted_as_warning %}border-danger-subtle bg-danger bg-opacity-10{% else %}bg-body-tertiary{% endif %}">
+                  <div class="d-flex justify-content-between small fw-bold">
+                    <span>{{ v.student_name }}</span>
+                    <span class="text-muted">{{ v.created_at }}</span>
+                  </div>
+                  <div class="small mt-1">{{ v.message }}</div>
+                  <div class="text-muted" style="font-size:0.72rem;">Type: {{ v.violation_type }}</div>
+                </div>
+                {% endfor %}
+              {% else %}
+              <div class="text-center text-muted py-4 small">No violations recorded yet.</div>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Student-Wise Violation Report -->
+    <div class="tab-pane fade {% if active_tab == 'violations' %}show active{% endif %}" id="tabViolations">
+      <div class="manage-card">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div>
+            <h5 class="fw-bold mb-0">Student-Wise Proctoring &amp; Violation Report</h5>
+            <small class="text-muted">Complete audit trail of tab switches, full-screen exits, focus loss, copy-paste attempts, and camera interruptions.</small>
+          </div>
+          <a href="{{ url_for('faculty_test_export_report', test_id=test.id) }}" class="btn btn-sm btn-primary rounded-pill px-3">
+            <i class="fas fa-file-export me-1"></i> Download Report
+          </a>
+        </div>
+
+        {% for r in roster %}
+        <div class="p-3 border rounded-4 mb-3">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div>
+              <strong class="fs-6">{{ r.student_name }}</strong>
+              <span class="text-muted small ms-2">{{ r.student_email }}</span>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <span class="badge {% if r.status == STATUS_TERMINATED %}bg-danger{% else %}bg-secondary{% endif %}">{{ r.status }}</span>
+              <span class="badge bg-warning text-dark">Warnings: {{ r.warning_count }}/{{ r.max_warnings }}</span>
+            </div>
+          </div>
+          {% if r.termination_reason %}
+          <div class="alert alert-danger py-2 px-3 small mb-2">
+            <strong>Termination Note:</strong> {{ r.termination_reason }}
+          </div>
+          {% endif %}
+          {% if r.violations %}
+          <div class="table-responsive">
+            <table class="table table-sm mb-0 small">
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Event Type</th>
+                  <th>Warning #</th>
+                  <th>Message</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for v in r.violations %}
+                <tr>
+                  <td class="text-muted">{{ v.created_at }}</td>
+                  <td><code>{{ v.violation_type }}</code></td>
+                  <td>{% if v.counted_as_warning %}{{ v.warning_number }}/{{ r.max_warnings }}{% else %}Info{% endif %}</td>
+                  <td>{{ v.message }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <div class="small text-success"><i class="fas fa-check-circle me-1"></i>Clean session — 0 violations recorded.</div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Tab 4: Questions Overview -->
+    <div class="tab-pane fade {% if active_tab == 'questions' %}show active{% endif %}" id="tabQuestions">
+      <div class="manage-card">
+        {% for q in questions %}
+        <div class="p-3 border rounded-4 mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="badge bg-primary rounded-pill">Q{{ loop.index }} • {{ q.question_type|upper }}</span>
+            <span class="fw-bold small">{{ q.marks }} Marks</span>
+          </div>
+          <p class="fw-semibold mb-2">{{ q.question_text }}</p>
+          {% if q.question_type == 'mcq' %}
+          <ul class="list-unstyled small mb-0">
+            {% for opt in q.options %}
+            <li class="mb-1">
+              {% if opt in q.correct_answers %}
+              <span class="text-success fw-bold"><i class="fas fa-check-circle me-1"></i>{{ opt }}</span>
+              {% else %}
+              <span class="text-muted"><i class="far fa-circle me-1"></i>{{ opt }}</span>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>
+          {% elif q.question_type == 'qa' and q.qa_expected_answer %}
+          <div class="small text-muted"><strong>Rubric:</strong> {{ q.qa_expected_answer }}</div>
+          {% elif q.question_type == 'coding' %}
+          <div class="small text-muted">
+            <strong>Constraints:</strong> {{ q.coding_problem.constraints or 'None' }} •
+            <strong>Test Cases:</strong> {{ (q.coding_problem.test_cases or [])|length }}
+          </div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  const manageTestId = Number("{{ test.id }}");
+  const terminatedStatusLabel = "{{ STATUS_TERMINATED }}";
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function formatRemaining(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}m ${s < 10 ? "0" : ""}${s}s left`;
+  }
+
+  async function refreshProctoringFeed() {
+    try {
+      const res = await fetch(`/api/faculty/tests/${manageTestId}/proctoring-feed`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.status !== "ok") return;
+
+      document.getElementById("proctorSyncTime").textContent = data.server_time || "Now";
+
+      const roster = data.roster || [];
+      document.getElementById("kpiActiveCount").textContent = roster.filter(r => r.status === "Active").length;
+      document.getElementById("kpiSubmittedCount").textContent = roster.filter(r => r.status === "Submitted" || r.status === "Evaluated").length;
+      document.getElementById("kpiTerminatedCount").textContent = roster.filter(r => r.status === terminatedStatusLabel).length;
+      document.getElementById("kpiWarningsCount").textContent = roster.reduce((s, r) => s + (r.warning_count || 0), 0);
+
+      const tbody = document.getElementById("liveProctorTbody");
+      if (tbody) {
+        tbody.innerHTML = roster.map(r => {
+          const statusCls = r.status === terminatedStatusLabel
+            ? "bg-danger"
+            : (r.status === "Active" ? "bg-info text-dark" : (r.status === "Submitted" || r.status === "Evaluated" ? "bg-success" : "bg-secondary"));
+          const camBadge = r.camera_connected
+            ? `<span class="badge bg-success-subtle text-success"><i class="fas fa-video me-1"></i>Connected</span>`
+            : (r.camera_permission === "interrupted"
+                ? `<span class="badge bg-danger-subtle text-danger">Interrupted</span>`
+                : `<span class="badge bg-secondary-subtle text-secondary">${escapeHtml(r.camera_permission)}</span>`);
+          const warnCls = r.warning_count >= r.max_warnings
+            ? "bg-danger"
+            : (r.warning_count > 0 ? "bg-warning text-dark" : "bg-success-subtle text-success");
+
+          return `
+            <tr>
+              <td>
+                <div class="fw-bold">${escapeHtml(r.student_name)}</div>
+                <small class="text-muted">${escapeHtml(r.student_email)}</small>
+              </td>
+              <td><span class="badge ${statusCls}">${escapeHtml(r.status)}</span></td>
+              <td class="small">
+                <div>Start: ${escapeHtml(r.started_at || "—")}</div>
+                ${r.status === "Active" ? `<div class="fw-bold text-primary">${formatRemaining(r.remaining_seconds || 0)}</div>` : ""}
+              </td>
+              <td>${camBadge}</td>
+              <td><span class="badge ${warnCls}">${r.warning_count}/${r.max_warnings}</span></td>
+              <td class="small">Tab: ${r.tab_switches} | FS: ${r.fullscreen_exits} | Cam: ${r.camera_drops}</td>
+            </tr>
+          `;
+        }).join("");
+      }
+
+      const feed = document.getElementById("liveViolationFeed");
+      const vs = data.recent_violations || [];
+      if (feed) {
+        if (!vs.length) {
+          feed.innerHTML = `<div class="text-center text-muted py-4 small">No violations recorded yet.</div>`;
+        } else {
+          feed.innerHTML = vs.map(v => `
+            <div class="p-2.5 mb-2 rounded-3 border ${v.counted_as_warning ? "border-danger-subtle bg-danger bg-opacity-10" : "bg-body-tertiary"}">
+              <div class="d-flex justify-content-between small fw-bold">
+                <span>${escapeHtml(v.student_name)}</span>
+                <span class="text-muted">${escapeHtml(v.created_at)}</span>
+              </div>
+              <div class="small mt-1">${escapeHtml(v.message)}</div>
+              <div class="text-muted" style="font-size:0.72rem;">Type: ${escapeHtml(v.violation_type)}</div>
+            </div>
+          `).join("");
+        }
+      }
+    } catch (e) {
+      // ignore transient poll error
+    }
+  }
+
+  setInterval(refreshProctoringFeed, 4000);
+</script>
+{% endblock %}

@@ -83,6 +83,14 @@
         style="font-size: 0.88rem;">
         <i class="fas fa-circle-question text-info"></i> Practice Quiz
       </a>
+      <a href="{{ url_for('tests_hub') }}"
+        class="btn btn-warning text-dark rounded-pill px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm"
+        style="font-size: 0.88rem;">
+        <i class="fas fa-laptop-code"></i> My Tests
+        {% if student_active_tests_count and student_active_tests_count > 0 %}
+        <span class="badge bg-dark text-white rounded-pill">{{ student_active_tests_count }}</span>
+        {% endif %}
+      </a>
     </div>
   </div>
 
@@ -520,6 +528,7 @@
         gradient.addColorStop(0, 'rgba(37, 99, 235, 0.35)');
         gradient.addColorStop(1, 'rgba(37, 99, 235, 0.00)');
 
+        const maxHours = Math.max(0, ...(wd.hours || [0]));
         new Chart(ctx, {
           type: 'line',
           data: {
@@ -528,7 +537,7 @@
               return dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
             }),
             datasets: [{
-              label: 'Study Hours',
+              label: 'Study & Activity Hours',
               data: wd.hours,
               borderColor: '#2563eb',
               borderWidth: 3,
@@ -553,14 +562,15 @@
                 bodyFont: { family: 'Inter', size: 12 },
                 padding: 10,
                 cornerRadius: 8,
-                callbacks: { label: ctx => ` ${ctx.raw} hour(s) studied` }
+                callbacks: { label: ctx => ` ${ctx.raw} hour(s) active` }
               }
             },
             scales: {
               y: {
                 beginAtZero: true,
+                suggestedMax: maxHours <= 1 ? 1 : undefined,
                 ticks: {
-                  stepSize: 1,
+                  stepSize: maxHours <= 2 ? 0.5 : 1,
                   font: { family: 'Inter', size: 11 },
                   callback: v => v + 'h'
                 },

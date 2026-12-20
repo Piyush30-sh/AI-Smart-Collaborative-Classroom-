@@ -34,6 +34,30 @@ from utils.productivity_tracker import (
     get_study_streak,
     get_motivational_message,
     get_faculty_weekly_analytics,
+    get_student_today_hours,
+    get_faculty_activity_metrics,
+)
+from utils.test_manager import (
+    STATUS_UPCOMING as TEST_STATUS_UPCOMING,
+    STATUS_ACTIVE as TEST_STATUS_ACTIVE,
+    STATUS_SUBMITTED as TEST_STATUS_SUBMITTED,
+    STATUS_EVALUATED as TEST_STATUS_EVALUATED,
+    STATUS_MISSED as TEST_STATUS_MISSED,
+    STATUS_TERMINATED as TEST_STATUS_TERMINATED,
+    DEFAULT_MAX_WARNINGS as TEST_MAX_WARNINGS,
+    FOCUS_DEBOUNCE_SECONDS as TEST_FOCUS_DEBOUNCE_SECONDS,
+    parse_dt as _parse_test_dt,
+    format_dt_display as _format_test_dt,
+    get_test_window_state as _get_test_window_state,
+    compute_attempt_remaining_seconds as _compute_test_remaining,
+    resolve_student_test_status as _resolve_student_test_status,
+    get_assigned_student_ids as _get_test_assigned_student_ids,
+    is_student_assigned as _is_student_assigned_to_test,
+    evaluate_coding_question as _evaluate_coding_question,
+    save_answer_payload as _save_test_answer_payload,
+    evaluate_attempt_auto as _evaluate_test_attempt_auto,
+    finalize_attempt as _finalize_test_attempt,
+    finalize_expired_attempt_if_needed as _finalize_expired_test_attempt,
 )
 import socket
 import webbrowser
@@ -47,6 +71,9 @@ import xml.etree.ElementTree as ET
 import mimetypes
 import html
 import hashlib
+import subprocess
+import sys
+import shutil
 from docx import Document
 from pptx import Presentation
 from openpyxl import load_workbook
@@ -1127,6 +1154,130 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_quizzes_status ON quizzes(status);
         CREATE INDEX IF NOT EXISTS idx_quiz_subs_quiz ON quiz_submissions(quiz_id);
         CREATE INDEX IF NOT EXISTS idx_quiz_subs_student ON quiz_submissions(student_id);
+
+        CREATE TABLE IF NOT EXISTS tests (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            faculty_id          INTEGER NOT NULL,
+            classroom_id        INTEGER DEFAULT NULL,
+            title               TEXT    NOT NULL,
+            subject             TEXT    DEFAULT '',
+            description         TEXT    DEFAULT '',
+            instructions        TEXT    DEFAULT '',
+            duration_minutes    INTEGER NOT NULL DEFAULT 30,
+            total_marks         REAL    NOT NULL DEFAULT 0,
+            start_date          TEXT    DEFAULT '',
+            deadline            TEXT    DEFAULT '',
+            assignment_scope    TEXT    NOT NULL DEFAULT 'classroom',
+            proctoring_enabled  INTEGER NOT NULL DEFAULT 1,
+            require_camera      INTEGER NOT NULL DEFAULT 1,
+            require_fullscreen  INTEGER NOT NULL DEFAULT 1,
+            max_warnings        INTEGER NOT NULL DEFAULT 5,
+            results_published   INTEGER NOT NULL DEFAULT 0,
+            manual_status       TEXT    DEFAULT '',
+            created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (faculty_id) REFERENCES users(id),
+            FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS test_questions (
+            id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+            test_id              INTEGER NOT NULL,
+            question_order       INTEGER NOT NULL DEFAULT 0,
+            question_type        TEXT    NOT NULL,
+            question_text        TEXT    NOT NULL,
+            marks                REAL    NOT NULL DEFAULT 1,
+            mcq_multiple         INTEGER NOT NULL DEFAULT 0,
+            options_json         TEXT    DEFAULT '[]',
+            correct_answers_json TEXT    DEFAULT '[]',
+            qa_expected_answer   TEXT    DEFAULT '',
+            coding_problem_json  TEXT    DEFAULT '{}',
+            FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS test_assignments (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            test_id      INTEGER NOT NULL,
+            student_id   INTEGER NOT NULL,
+            classroom_id INTEGER DEFAULT NULL,
+            assigned_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(test_id, student_id),
+            FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE,
+            FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS test_attempts (
+            id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+            test_id                INTEGER NOT NULL,
+            student_id             INTEGER NOT NULL,
+            status                 TEXT    NOT NULL DEFAULT 'Upcoming',
+            enrolled_at            TIMESTAMP DEFAULT NULL,
+            started_at             TIMESTAMP DEFAULT NULL,
+            ended_at               TIMESTAMP DEFAULT NULL,
+            last_heartbeat_at      TIMESTAMP DEFAULT NULL,
+            time_remaining_seconds INTEGER DEFAULT NULL,
+            camera_permission      TEXT    DEFAULT 'pending',
+            camera_connected       INTEGER DEFAULT 0,
+            fullscreen_active      INTEGER DEFAULT 0,
+            warning_count          INTEGER NOT NULL DEFAULT 0,
+            max_warnings           INTEGER NOT NULL DEFAULT 5,
+            termination_reason     TEXT    DEFAULT '',
+            auto_score             REAL    DEFAULT 0,
+            manual_score           REAL    DEFAULT 0,
+            total_score            REAL    DEFAULT 0,
+            max_marks              REAL    DEFAULT 0,
+            faculty_feedback       TEXT    DEFAULT '',
+            evaluated_by           INTEGER DEFAULT NULL,
+            evaluated_at           TIMESTAMP DEFAULT NULL,
+            results_published      INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(test_id, student_id),
+            FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE,
+            FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS test_answers (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            attempt_id            INTEGER NOT NULL,
+            test_id               INTEGER NOT NULL,
+            question_id           INTEGER NOT NULL,
+            student_id            INTEGER NOT NULL,
+            answer_text           TEXT    DEFAULT '',
+            selected_options_json TEXT    DEFAULT '[]',
+            code_submission       TEXT    DEFAULT '',
+            code_language         TEXT    DEFAULT 'python',
+            code_output_json      TEXT    DEFAULT '{}',
+            is_auto_evaluated     INTEGER DEFAULT 0,
+            marks_awarded         REAL    DEFAULT NULL,
+            max_marks             REAL    DEFAULT 0,
+            evaluator_comment     TEXT    DEFAULT '',
+            updated_at            TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(attempt_id, question_id),
+            FOREIGN KEY (attempt_id) REFERENCES test_attempts(id) ON DELETE CASCADE,
+            FOREIGN KEY (question_id) REFERENCES test_questions(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS test_violations (
+            id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+            attempt_id         INTEGER NOT NULL,
+            test_id            INTEGER NOT NULL,
+            student_id         INTEGER NOT NULL,
+            violation_type     TEXT    NOT NULL,
+            warning_number     INTEGER NOT NULL DEFAULT 0,
+            message            TEXT    NOT NULL,
+            details            TEXT    DEFAULT '',
+            counted_as_warning INTEGER NOT NULL DEFAULT 1,
+            created_at         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (attempt_id) REFERENCES test_attempts(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tests_faculty ON tests(faculty_id);
+        CREATE INDEX IF NOT EXISTS idx_tests_classroom ON tests(classroom_id);
+        CREATE INDEX IF NOT EXISTS idx_test_questions_test ON test_questions(test_id);
+        CREATE INDEX IF NOT EXISTS idx_test_assign_test ON test_assignments(test_id);
+        CREATE INDEX IF NOT EXISTS idx_test_assign_student ON test_assignments(student_id);
+        CREATE INDEX IF NOT EXISTS idx_test_attempts_test ON test_attempts(test_id);
+        CREATE INDEX IF NOT EXISTS idx_test_attempts_student ON test_attempts(student_id);
+        CREATE INDEX IF NOT EXISTS idx_test_violations_attempt ON test_violations(attempt_id);
     """)
     conn.commit()
     conn.close()
@@ -1204,7 +1355,7 @@ def init_db():
         conn.execute("ALTER TABLE classroom_assignments ADD COLUMN attachment_name TEXT DEFAULT ''")
     if 'attachment_mime' not in assign_cols:
         conn.execute("ALTER TABLE classroom_assignments ADD COLUMN attachment_mime TEXT DEFAULT ''")
-    # Ensure tasks table supports attachments
+    # Ensure tasks table supports attachments and completion date
     task_cols = [r[1] for r in conn.execute("PRAGMA table_info(tasks)").fetchall()]
     if 'attachment_path' not in task_cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN attachment_path TEXT DEFAULT ''")
@@ -1212,6 +1363,8 @@ def init_db():
         conn.execute("ALTER TABLE tasks ADD COLUMN attachment_name TEXT DEFAULT ''")
     if 'attachment_mime' not in task_cols:
         conn.execute("ALTER TABLE tasks ADD COLUMN attachment_mime TEXT DEFAULT ''")
+    if 'completed_at' not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN completed_at TEXT DEFAULT ''")
     # Ensure classroom_submissions table columns
     sub_cols = [r[1] for r in conn.execute("PRAGMA table_info(classroom_submissions)").fetchall()]
     if sub_cols:
@@ -1229,6 +1382,11 @@ def init_db():
             conn.execute("ALTER TABLE revision_notes ADD COLUMN content_type TEXT NOT NULL DEFAULT 'file'")
         if 'note_content' not in rev_cols:
             conn.execute("ALTER TABLE revision_notes ADD COLUMN note_content TEXT DEFAULT ''")
+
+    # Ensure tests table has manual_status column
+    test_cols = [r[1] for r in conn.execute("PRAGMA table_info(tests)").fetchall()]
+    if test_cols and 'manual_status' not in test_cols:
+        conn.execute("ALTER TABLE tests ADD COLUMN manual_status TEXT DEFAULT ''")
 
     conn.commit()
     conn.close()
@@ -1575,17 +1733,7 @@ def _build_dashboard_context(uid, user_type=None):
     total_tasks = personal_total + ca_total
     completed_count = personal_completed + ca_completed
 
-    today_hours = conn.execute(
-        "SELECT COALESCE(SUM(hours),0) AS t FROM study_sessions WHERE user_id=? AND date=?",
-        (uid, today),
-    ).fetchone()["t"]
-
-    completed_schedule_hours_today = conn.execute(
-        "SELECT COALESCE(SUM(study_hours),0) AS t FROM schedules WHERE user_id=? AND date=? AND completed=1",
-        (uid, today),
-    ).fetchone()["t"]
-
-    today_hours = max(float(today_hours), float(completed_schedule_hours_today))
+    today_hours = get_student_today_hours(uid, conn)
 
     # User's daily available hours (fallback to 6.0)
     try:
@@ -1717,6 +1865,26 @@ def _build_dashboard_context(uid, user_type=None):
             (uid,),
         ).fetchall()
 
+    student_active_tests_count = 0
+    if user_type != "faculty":
+        try:
+            st_tests = _fetch_student_tests_for_user(conn, uid)
+            student_active_tests_count = sum(1 for st in st_tests if st["resolved_status"] in (TEST_STATUS_ACTIVE, TEST_STATUS_UPCOMING))
+            for st in st_tests:
+                if st["resolved_status"] in (TEST_STATUS_ACTIVE, TEST_STATUS_UPCOMING) and st.get("deadline"):
+                    upcoming.append({
+                        "id": st["id"],
+                        "task_name": f"Test: {st['title']}",
+                        "subject": st["subject"] or (st["class_name"] or "Assessment"),
+                        "deadline": str(st["deadline"])[:10],
+                        "status": st["resolved_status"],
+                        "type": "Test",
+                        "link": url_for("tests_hub"),
+                    })
+            upcoming.sort(key=parse_item_deadline)
+        except Exception:
+            student_active_tests_count = 0
+
     conn.close()
 
     return {
@@ -1734,6 +1902,7 @@ def _build_dashboard_context(uid, user_type=None):
         "daily_limit": round(daily_limit, 1),
         "planned_today": round(planned_today, 1),
         "classroom_summary": classroom_summary,
+        "student_active_tests_count": student_active_tests_count,
     }
 
 
@@ -1793,60 +1962,24 @@ def faculty_dashboard():
         (uid,),
     ).fetchall()
 
-    # Weekly analytics for the Chart
+    # Weekly analytics & faculty activity metrics (streak, daily hours, engagement/productivity)
     analytics = get_faculty_weekly_analytics(uid, conn)
+    faculty_metrics = get_faculty_activity_metrics(uid, conn)
+    engagement_score = faculty_metrics["engagement_score"]
+    faculty_streak = faculty_metrics["faculty_streak"]
+    faculty_today_hours = faculty_metrics["faculty_today_hours"]
 
-    # Real engagement score — weighted average of 3 live signals from DB:
-    #   40%  Assignment completion rate  (tasks marked Completed/Submitted)
-    #   30%  Classroom submission rate   (students who uploaded submissions)
-    #   30%  Quiz participation rate     (students who took faculty quizzes)
-
-    total_assigned_row = conn.execute(
-        "SELECT COUNT(*) AS total FROM classroom_assignments WHERE faculty_id=?",
+    faculty_tests_count = conn.execute(
+        "SELECT COUNT(*) AS c FROM tests WHERE faculty_id = ?",
         (uid,),
-    ).fetchone()
-    total_assigned = total_assigned_row["total"] if total_assigned_row else 0
-
-    # Signal 1: Assignment completion rate (40%)
-    if total_assigned > 0:
-        completed_row = conn.execute(
-            """SELECT COUNT(*) AS total FROM classroom_assignments
-               WHERE faculty_id=? AND (status='Completed' OR status='Submitted')""",
-            (uid,),
-        ).fetchone()
-        completed_cnt = completed_row["total"] if completed_row else 0
-        assign_rate = completed_cnt / total_assigned
-    else:
-        assign_rate = 0.0
-
-    # Signal 2: Submission rate — distinct students who uploaded a file/text (30%)
-    submissions_row = conn.execute(
-        """SELECT COUNT(DISTINCT cs.student_id) AS submitted
-           FROM classroom_submissions cs
-           JOIN classroom_assignments ca ON ca.id = cs.assignment_id
-           WHERE ca.faculty_id = ?""",
-        (uid,),
-    ).fetchone()
-    submitted_students = submissions_row["submitted"] if submissions_row else 0
-    submit_rate = min(1.0, submitted_students / total_students) if total_students > 0 else 0.0
-
-    # Signal 3: Quiz participation rate — distinct students who attempted a quiz (30%)
-    quiz_participants_row = conn.execute(
-        """SELECT COUNT(DISTINCT qs.student_id) AS participants
-           FROM quiz_submissions qs
-           JOIN quizzes q ON q.id = qs.quiz_id
-           WHERE q.faculty_id = ?""",
-        (uid,),
-    ).fetchone()
-    quiz_participants = quiz_participants_row["participants"] if quiz_participants_row else 0
-    quiz_rate = min(1.0, quiz_participants / total_students) if total_students > 0 else 0.0
-
-    # Weighted final score
-    if total_assigned > 0 or total_students > 0:
-        raw_score = (assign_rate * 0.40) + (submit_rate * 0.30) + (quiz_rate * 0.30)
-        engagement_score = min(100, max(0, round(raw_score * 100)))
-    else:
-        engagement_score = 0
+    ).fetchone()["c"]
+    faculty_terminated_count = conn.execute(
+        """SELECT COUNT(*) AS c
+           FROM test_attempts a
+           JOIN tests t ON t.id = a.test_id
+           WHERE t.faculty_id = ? AND a.status = ?""",
+        (uid, TEST_STATUS_TERMINATED),
+    ).fetchone()["c"]
 
     conn.close()
 
@@ -1856,8 +1989,12 @@ def faculty_dashboard():
         total_students=total_students,
         assignments=assignments,
         engagement_score=engagement_score,
+        faculty_streak=faculty_streak,
+        faculty_today_hours=faculty_today_hours,
         analytics=analytics,
         today_str=today_str,
+        faculty_tests_count=faculty_tests_count,
+        faculty_terminated_count=faculty_terminated_count,
     )
 
 
@@ -5358,7 +5495,7 @@ def complete_task(tid):
     conn = get_db()
     try:
         conn.execute(
-            "UPDATE tasks SET status='Completed' WHERE id=? AND user_id=?",
+            "UPDATE tasks SET status='Completed', completed_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",
             (tid, session["user_id"]),
         )
         conn.commit()
@@ -6859,6 +6996,1825 @@ def quiz_export_attempt(attempt_id):
     return _quiz_txt_response(filename, txt_content)
 
 
+# ── Test Management & Online Exam Proctoring Routes ──────────────────────────
+def _parse_test_questions_payload(raw_questions):
+    """Validate and normalize MCQ, Q&A, and Coding questions from JSON payload."""
+    normalized = []
+    if not isinstance(raw_questions, list):
+        return normalized
+
+    for idx, rq in enumerate(raw_questions):
+        if not isinstance(rq, dict):
+            continue
+        q_type = str(rq.get("question_type") or "mcq").strip().lower()
+        if q_type not in ("mcq", "qa", "coding"):
+            q_type = "mcq"
+
+        q_text = str(rq.get("question_text") or "").strip()
+        if not q_text:
+            continue
+
+        try:
+            marks = max(0.5, float(rq.get("marks") or 1))
+        except (TypeError, ValueError):
+            marks = 1.0
+
+        mcq_multiple = 1 if rq.get("mcq_multiple") else 0
+        options = []
+        correct_answers = []
+        qa_expected = ""
+        coding_problem = {}
+
+        if q_type == "mcq":
+            options = [str(o).strip() for o in (rq.get("options") or []) if str(o).strip()]
+            if len(options) < 2:
+                continue
+            raw_correct = rq.get("correct_answers") or []
+            if isinstance(raw_correct, str):
+                raw_correct = [raw_correct]
+            for ans in raw_correct:
+                ans_str = str(ans).strip()
+                if ans_str.isdigit() and int(ans_str) < len(options):
+                    val = options[int(ans_str)]
+                    if val not in correct_answers:
+                        correct_answers.append(val)
+                elif ans_str in options and ans_str not in correct_answers:
+                    correct_answers.append(ans_str)
+            if not correct_answers:
+                correct_answers = [options[0]]
+            if not mcq_multiple and len(correct_answers) > 1:
+                correct_answers = correct_answers[:1]
+
+        elif q_type == "qa":
+            qa_expected = str(rq.get("qa_expected_answer") or "").strip()
+
+        elif q_type == "coding":
+            raw_prob = rq.get("coding_problem") or {}
+            if not isinstance(raw_prob, dict):
+                raw_prob = {}
+            langs = [str(l).strip().lower() for l in (raw_prob.get("languages") or ["python"]) if str(l).strip()]
+            if not langs:
+                langs = ["python"]
+            test_cases = []
+            for tc in (raw_prob.get("test_cases") or []):
+                if not isinstance(tc, dict):
+                    continue
+                tc_in = str(tc.get("input") or "")
+                tc_out = str(tc.get("expected_output") or "")
+                if tc_in.strip() or tc_out.strip():
+                    test_cases.append({
+                        "input": tc_in,
+                        "expected_output": tc_out,
+                        "is_hidden": bool(tc.get("is_hidden", False)),
+                    })
+            coding_problem = {
+                "title": str(raw_prob.get("title") or "").strip(),
+                "difficulty": str(raw_prob.get("difficulty") or "Medium").strip(),
+                "constraints": str(raw_prob.get("constraints") or "").strip(),
+                "sample_input": str(raw_prob.get("sample_input") or "").strip(),
+                "sample_output": str(raw_prob.get("sample_output") or "").strip(),
+                "languages": langs,
+                "starter_code": raw_prob.get("starter_code") if isinstance(raw_prob.get("starter_code"), dict) else {},
+                "test_cases": test_cases,
+            }
+
+        normalized.append({
+            "question_order": idx,
+            "question_type": q_type,
+            "question_text": q_text,
+            "marks": marks,
+            "mcq_multiple": mcq_multiple,
+            "options_json": json.dumps(options),
+            "correct_answers_json": json.dumps(correct_answers),
+            "qa_expected_answer": qa_expected,
+            "coding_problem_json": json.dumps(coding_problem),
+        })
+
+    return normalized
+
+
+def _save_test_assignments_for_test(conn, test_id, assignment_scope, classroom_id, selected_student_ids):
+    """Sync test_assignments rows for a classroom or explicitly selected students."""
+    conn.execute("DELETE FROM test_assignments WHERE test_id = ?", (test_id,))
+    student_ids = set()
+
+    if assignment_scope == "classroom" and classroom_id:
+        members = conn.execute(
+            "SELECT student_id FROM classroom_members WHERE classroom_id = ?",
+            (classroom_id,),
+        ).fetchall()
+        for m in members:
+            student_ids.add(int(m["student_id"]))
+    else:
+        for sid in (selected_student_ids or []):
+            if str(sid).isdigit():
+                student_ids.add(int(sid))
+
+    for sid in sorted(student_ids):
+        conn.execute(
+            """INSERT OR IGNORE INTO test_assignments (test_id, student_id, classroom_id)
+               VALUES (?, ?, ?)""",
+            (test_id, sid, classroom_id),
+        )
+
+
+def _fetch_student_tests_for_user(conn, student_id):
+    """Return all tests assigned to a student with resolved status and attempt summary."""
+    rows = conn.execute(
+        """SELECT DISTINCT t.*, c.class_name, u.name AS faculty_name
+           FROM tests t
+           JOIN users u ON u.id = t.faculty_id
+           LEFT JOIN classrooms c ON c.id = t.classroom_id
+           LEFT JOIN test_assignments ta ON ta.test_id = t.id AND ta.student_id = ?
+           LEFT JOIN classroom_members cm ON cm.classroom_id = t.classroom_id AND cm.student_id = ?
+           WHERE ta.student_id = ?
+              OR (t.assignment_scope = 'classroom' AND t.classroom_id IS NOT NULL AND cm.student_id = ?)
+           ORDER BY COALESCE(NULLIF(t.start_date, ''), t.created_at) DESC, t.id DESC""",
+        (student_id, student_id, student_id, student_id),
+    ).fetchall()
+
+    result = []
+    for row in rows:
+        t_dict = dict(row)
+        attempt = conn.execute(
+            "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+            (row["id"], student_id),
+        ).fetchone()
+        attempt = _finalize_expired_test_attempt(conn, row, attempt)
+
+        q_counts = conn.execute(
+            """SELECT COUNT(*) AS total,
+                      SUM(CASE WHEN question_type = 'mcq' THEN 1 ELSE 0 END) AS mcq_count,
+                      SUM(CASE WHEN question_type = 'qa' THEN 1 ELSE 0 END) AS qa_count,
+                      SUM(CASE WHEN question_type = 'coding' THEN 1 ELSE 0 END) AS coding_count
+               FROM test_questions WHERE test_id = ?""",
+            (row["id"],),
+        ).fetchone()
+
+        resolved_status = _resolve_student_test_status(row, attempt)
+        t_dict["resolved_status"] = resolved_status
+        t_dict["window_state"] = _get_test_window_state(row)
+        t_dict["question_count"] = q_counts["total"] if q_counts else 0
+        t_dict["mcq_count"] = q_counts["mcq_count"] or 0 if q_counts else 0
+        t_dict["qa_count"] = q_counts["qa_count"] or 0 if q_counts else 0
+        t_dict["coding_count"] = q_counts["coding_count"] or 0 if q_counts else 0
+        t_dict["start_display"] = _format_test_dt(row["start_date"])
+        t_dict["deadline_display"] = _format_test_dt(row["deadline"])
+        t_dict["attempt"] = dict(attempt) if attempt else None
+        t_dict["results_available"] = bool(
+            attempt
+            and (int(row["results_published"] or 0) == 1 or int(attempt["results_published"] or 0) == 1)
+            and attempt["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED)
+        )
+        result.append(t_dict)
+    return result
+
+
+@app.route("/tests")
+@login_required
+def tests_hub():
+    uid = session["user_id"]
+    user_type = session.get("user_type", "student")
+    conn = get_db()
+
+    if user_type == "faculty":
+        raw_tests = conn.execute(
+            """SELECT t.*, c.class_name,
+                      (SELECT COUNT(*) FROM test_questions q WHERE q.test_id = t.id) AS question_count
+               FROM tests t
+               LEFT JOIN classrooms c ON c.id = t.classroom_id
+               WHERE t.faculty_id = ?
+               ORDER BY t.id DESC""",
+            (uid,),
+        ).fetchall()
+
+        faculty_tests = []
+        total_submissions = 0
+        pending_evaluations = 0
+        active_tests_count = 0
+        upcoming_tests_count = 0
+        historical_tests_count = 0
+        proctoring_alerts = 0
+
+        for row in raw_tests:
+            t_dict = dict(row)
+            assigned_ids = _get_test_assigned_student_ids(conn, row)
+            attempts = conn.execute(
+                "SELECT * FROM test_attempts WHERE test_id = ?",
+                (row["id"],),
+            ).fetchall()
+
+            # Auto-finalize expired active attempts
+            finalized_attempts = []
+            for att in attempts:
+                finalized_attempts.append(_finalize_expired_test_attempt(conn, row, att))
+
+            submitted_cnt = sum(
+                1 for a in finalized_attempts
+                if a["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED)
+            )
+            in_progress_cnt = sum(1 for a in finalized_attempts if a["status"] == TEST_STATUS_ACTIVE)
+            terminated_cnt = sum(1 for a in finalized_attempts if a["status"] == TEST_STATUS_TERMINATED)
+            pending_eval_cnt = sum(
+                1 for a in finalized_attempts
+                if a["status"] == TEST_STATUS_SUBMITTED and not a["evaluated_at"]
+            )
+            warning_events_cnt = conn.execute(
+                "SELECT COUNT(*) AS c FROM test_violations WHERE test_id = ? AND counted_as_warning = 1",
+                (row["id"],),
+            ).fetchone()["c"]
+
+            window_state = _get_test_window_state(row)
+            if window_state == TEST_STATUS_ACTIVE:
+                active_tests_count += 1
+            elif window_state == TEST_STATUS_UPCOMING:
+                upcoming_tests_count += 1
+            else:
+                historical_tests_count += 1
+            total_submissions += submitted_cnt
+            pending_evaluations += pending_eval_cnt
+            proctoring_alerts += terminated_cnt
+
+            t_dict["assigned_count"] = len(assigned_ids)
+            t_dict["submitted_count"] = submitted_cnt
+            t_dict["in_progress_count"] = in_progress_cnt
+            t_dict["terminated_count"] = terminated_cnt
+            t_dict["pending_eval_count"] = pending_eval_cnt
+            t_dict["warning_events_count"] = warning_events_cnt
+            t_dict["window_state"] = window_state
+            t_dict["start_display"] = _format_test_dt(row["start_date"])
+            t_dict["deadline_display"] = _format_test_dt(row["deadline"])
+            faculty_tests.append(t_dict)
+
+        conn.close()
+        view_filter = request.args.get("view", "all").strip().lower()
+        if view_filter not in ("all", "current", "upcoming", "historical"):
+            view_filter = "all"
+
+        return render_template(
+            "tests_faculty.html",
+            tests=faculty_tests,
+            view_filter=view_filter,
+            total_tests=len(faculty_tests),
+            active_tests_count=active_tests_count,
+            upcoming_tests_count=upcoming_tests_count,
+            historical_tests_count=historical_tests_count,
+            total_submissions=total_submissions,
+            pending_evaluations=pending_evaluations,
+            proctoring_alerts=proctoring_alerts,
+        )
+
+    student_tests = _fetch_student_tests_for_user(conn, uid)
+    conn.close()
+
+    status_filter = request.args.get("status", "all").strip()
+    counts = Counter(t["resolved_status"] for t in student_tests)
+
+    return render_template(
+        "tests_student.html",
+        tests=student_tests,
+        status_filter=status_filter,
+        counts=counts,
+        STATUS_UPCOMING=TEST_STATUS_UPCOMING,
+        STATUS_ACTIVE=TEST_STATUS_ACTIVE,
+        STATUS_SUBMITTED=TEST_STATUS_SUBMITTED,
+        STATUS_EVALUATED=TEST_STATUS_EVALUATED,
+        STATUS_MISSED=TEST_STATUS_MISSED,
+        STATUS_TERMINATED=TEST_STATUS_TERMINATED,
+    )
+
+
+def _get_faculty_classrooms_and_students(conn, faculty_id):
+    classrooms = conn.execute(
+        "SELECT id, class_name, class_code FROM classrooms WHERE faculty_id = ? ORDER BY class_name ASC",
+        (faculty_id,),
+    ).fetchall()
+    students_rows = conn.execute(
+        """SELECT u.id, u.name, u.email, cm.classroom_id, c.class_name
+           FROM classrooms c
+           JOIN classroom_members cm ON cm.classroom_id = c.id
+           JOIN users u ON u.id = cm.student_id
+           WHERE c.faculty_id = ?
+           ORDER BY u.name COLLATE NOCASE""",
+        (faculty_id,),
+    ).fetchall()
+    students_by_id = {}
+    for sr in students_rows:
+        sid = sr["id"]
+        if sid not in students_by_id:
+            students_by_id[sid] = {
+                "id": sid,
+                "name": sr["name"],
+                "email": sr["email"],
+                "classroom_ids": [],
+                "class_names": [],
+            }
+        students_by_id[sid]["classroom_ids"].append(sr["classroom_id"])
+        students_by_id[sid]["class_names"].append(sr["class_name"])
+    return [dict(c) for c in classrooms], list(students_by_id.values())
+
+
+@app.route("/faculty/tests/create", methods=["GET", "POST"])
+@login_required
+def faculty_test_create():
+    if session.get("user_type") != "faculty":
+        if request.is_json:
+            return jsonify({"status": "error", "message": "Only faculty can create tests."}), 403
+        flash("Only faculty members can create tests.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    uid = session["user_id"]
+    conn = get_db()
+
+    if request.method == "POST":
+        data = request.get_json(silent=True) if request.is_json else request.form
+        title = str(data.get("title") or "").strip()
+        if not title:
+            conn.close()
+            return jsonify({"status": "error", "message": "Test title is required."}), 400
+
+        subject = str(data.get("subject") or "").strip()
+        description = str(data.get("description") or "").strip()
+        instructions = str(data.get("instructions") or "").strip()
+        start_date = str(data.get("start_date") or "").strip()
+        deadline = str(data.get("deadline") or "").strip()
+        assignment_scope = str(data.get("assignment_scope") or "classroom").strip().lower()
+        if assignment_scope not in ("classroom", "selected"):
+            assignment_scope = "classroom"
+
+        raw_class_id = data.get("classroom_id")
+        classroom_id = int(raw_class_id) if raw_class_id and str(raw_class_id).isdigit() else None
+
+        if classroom_id:
+            owns_cls = conn.execute(
+                "SELECT id FROM classrooms WHERE id = ? AND faculty_id = ?",
+                (classroom_id, uid),
+            ).fetchone()
+            if not owns_cls:
+                conn.close()
+                return jsonify({"status": "error", "message": "Invalid classroom selected."}), 403
+
+        try:
+            duration_minutes = max(1, int(data.get("duration_minutes") or 30))
+        except (TypeError, ValueError):
+            duration_minutes = 30
+
+        proctoring_enabled = 1 if data.get("proctoring_enabled", True) else 0
+        require_camera = 1 if (proctoring_enabled and data.get("require_camera", True)) else 0
+        require_fullscreen = 1 if (proctoring_enabled and data.get("require_fullscreen", True)) else 0
+        try:
+            max_warnings = max(1, min(10, int(data.get("max_warnings") or TEST_MAX_WARNINGS)))
+        except (TypeError, ValueError):
+            max_warnings = TEST_MAX_WARNINGS
+
+        raw_questions = data.get("questions")
+        if isinstance(raw_questions, str):
+            try:
+                raw_questions = json.loads(raw_questions)
+            except Exception:
+                raw_questions = []
+        questions = _parse_test_questions_payload(raw_questions or [])
+        if not questions:
+            conn.close()
+            return jsonify({"status": "error", "message": "Add at least one valid MCQ, Q&A, or Coding question."}), 400
+
+        computed_marks = round(sum(q["marks"] for q in questions), 2)
+        try:
+            total_marks = float(data.get("total_marks") or computed_marks)
+            if total_marks <= 0:
+                total_marks = computed_marks
+        except (TypeError, ValueError):
+            total_marks = computed_marks
+
+        selected_students = data.get("selected_students") or []
+        if assignment_scope == "classroom" and not classroom_id:
+            conn.close()
+            return jsonify({"status": "error", "message": "Select a classroom when assigning to an entire class."}), 400
+        if assignment_scope == "selected" and not selected_students:
+            conn.close()
+            return jsonify({"status": "error", "message": "Select at least one student."}), 400
+
+        cur = conn.execute(
+            """INSERT INTO tests (
+                   faculty_id, classroom_id, title, subject, description, instructions,
+                   duration_minutes, total_marks, start_date, deadline, assignment_scope,
+                   proctoring_enabled, require_camera, require_fullscreen, max_warnings
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                uid, classroom_id, title, subject, description, instructions,
+                duration_minutes, total_marks, start_date, deadline, assignment_scope,
+                proctoring_enabled, require_camera, require_fullscreen, max_warnings,
+            ),
+        )
+        test_id = cur.lastrowid
+
+        for q in questions:
+            conn.execute(
+                """INSERT INTO test_questions (
+                       test_id, question_order, question_type, question_text, marks,
+                       mcq_multiple, options_json, correct_answers_json,
+                       qa_expected_answer, coding_problem_json
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    test_id, q["question_order"], q["question_type"], q["question_text"], q["marks"],
+                    q["mcq_multiple"], q["options_json"], q["correct_answers_json"],
+                    q["qa_expected_answer"], q["coding_problem_json"],
+                ),
+            )
+
+        _save_test_assignments_for_test(conn, test_id, assignment_scope, classroom_id, selected_students)
+        conn.commit()
+        conn.close()
+
+        return jsonify({
+            "status": "ok",
+            "test_id": test_id,
+            "message": f'Test "{title}" created and assigned successfully!',
+            "redirect_url": url_for("faculty_test_manage", test_id=test_id),
+        })
+
+    classrooms, students_list = _get_faculty_classrooms_and_students(conn, uid)
+    conn.close()
+    return render_template(
+        "test_builder.html",
+        mode="create",
+        test=None,
+        questions=[],
+        assigned_student_ids=[],
+        classrooms=classrooms,
+        students_list=students_list,
+    )
+
+
+@app.route("/faculty/tests/<int:test_id>/edit", methods=["GET", "POST"])
+@login_required
+def faculty_test_edit(test_id):
+    if session.get("user_type") != "faculty":
+        flash("Unauthorized access.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute(
+        "SELECT * FROM tests WHERE id = ? AND faculty_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row:
+        conn.close()
+        if request.is_json:
+            return jsonify({"status": "error", "message": "Test not found."}), 404
+        flash("Test not found.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    if request.method == "POST":
+        data = request.get_json(silent=True) if request.is_json else request.form
+        title = str(data.get("title") or "").strip()
+        if not title:
+            conn.close()
+            return jsonify({"status": "error", "message": "Test title is required."}), 400
+
+        subject = str(data.get("subject") or "").strip()
+        description = str(data.get("description") or "").strip()
+        instructions = str(data.get("instructions") or "").strip()
+        start_date = str(data.get("start_date") or "").strip()
+        deadline = str(data.get("deadline") or "").strip()
+        assignment_scope = str(data.get("assignment_scope") or "classroom").strip().lower()
+        if assignment_scope not in ("classroom", "selected"):
+            assignment_scope = "classroom"
+
+        raw_class_id = data.get("classroom_id")
+        classroom_id = int(raw_class_id) if raw_class_id and str(raw_class_id).isdigit() else None
+
+        try:
+            duration_minutes = max(1, int(data.get("duration_minutes") or 30))
+        except (TypeError, ValueError):
+            duration_minutes = 30
+
+        proctoring_enabled = 1 if data.get("proctoring_enabled", True) else 0
+        require_camera = 1 if (proctoring_enabled and data.get("require_camera", True)) else 0
+        require_fullscreen = 1 if (proctoring_enabled and data.get("require_fullscreen", True)) else 0
+        try:
+            max_warnings = max(1, min(10, int(data.get("max_warnings") or TEST_MAX_WARNINGS)))
+        except (TypeError, ValueError):
+            max_warnings = TEST_MAX_WARNINGS
+
+        raw_questions = data.get("questions")
+        if isinstance(raw_questions, str):
+            try:
+                raw_questions = json.loads(raw_questions)
+            except Exception:
+                raw_questions = []
+        questions = _parse_test_questions_payload(raw_questions or [])
+        if not questions:
+            conn.close()
+            return jsonify({"status": "error", "message": "Add at least one valid question."}), 400
+
+        computed_marks = round(sum(q["marks"] for q in questions), 2)
+        try:
+            total_marks = float(data.get("total_marks") or computed_marks)
+            if total_marks <= 0:
+                total_marks = computed_marks
+        except (TypeError, ValueError):
+            total_marks = computed_marks
+
+        selected_students = data.get("selected_students") or []
+        if assignment_scope == "classroom" and not classroom_id:
+            conn.close()
+            return jsonify({"status": "error", "message": "Select a classroom."}), 400
+        if assignment_scope == "selected" and not selected_students:
+            conn.close()
+            return jsonify({"status": "error", "message": "Select at least one student."}), 400
+
+        has_attempts = conn.execute(
+            "SELECT COUNT(*) AS c FROM test_attempts WHERE test_id = ?",
+            (test_id,),
+        ).fetchone()["c"] > 0
+
+        conn.execute(
+            """UPDATE tests
+               SET classroom_id = ?, title = ?, subject = ?, description = ?, instructions = ?,
+                   duration_minutes = ?, total_marks = ?, start_date = ?, deadline = ?,
+                   assignment_scope = ?, proctoring_enabled = ?, require_camera = ?,
+                   require_fullscreen = ?, max_warnings = ?, manual_status = '', updated_at = CURRENT_TIMESTAMP
+               WHERE id = ? AND faculty_id = ?""",
+            (
+                classroom_id, title, subject, description, instructions,
+                duration_minutes, total_marks, start_date, deadline,
+                assignment_scope, proctoring_enabled, require_camera,
+                require_fullscreen, max_warnings, test_id, uid,
+            ),
+        )
+
+        if not has_attempts:
+            conn.execute("DELETE FROM test_questions WHERE test_id = ?", (test_id,))
+            for q in questions:
+                conn.execute(
+                    """INSERT INTO test_questions (
+                           test_id, question_order, question_type, question_text, marks,
+                           mcq_multiple, options_json, correct_answers_json,
+                           qa_expected_answer, coding_problem_json
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        test_id, q["question_order"], q["question_type"], q["question_text"], q["marks"],
+                        q["mcq_multiple"], q["options_json"], q["correct_answers_json"],
+                        q["qa_expected_answer"], q["coding_problem_json"],
+                    ),
+                )
+
+        _save_test_assignments_for_test(conn, test_id, assignment_scope, classroom_id, selected_students)
+        conn.commit()
+        conn.close()
+
+        msg = "Test updated successfully."
+        if has_attempts:
+            msg = "Test settings and student assignments updated (questions locked because attempts already exist)."
+        return jsonify({
+            "status": "ok",
+            "test_id": test_id,
+            "message": msg,
+            "redirect_url": url_for("faculty_test_manage", test_id=test_id),
+        })
+
+    q_rows = conn.execute(
+        "SELECT * FROM test_questions WHERE test_id = ? ORDER BY question_order ASC, id ASC",
+        (test_id,),
+    ).fetchall()
+    parsed_questions = []
+    for qr in q_rows:
+        parsed_questions.append({
+            "id": qr["id"],
+            "question_type": qr["question_type"],
+            "question_text": qr["question_text"],
+            "marks": qr["marks"],
+            "mcq_multiple": bool(qr["mcq_multiple"]),
+            "options": json.loads(qr["options_json"] or "[]"),
+            "correct_answers": json.loads(qr["correct_answers_json"] or "[]"),
+            "qa_expected_answer": qr["qa_expected_answer"] or "",
+            "coding_problem": json.loads(qr["coding_problem_json"] or "{}"),
+        })
+
+    assigned_ids = [
+        r["student_id"]
+        for r in conn.execute("SELECT student_id FROM test_assignments WHERE test_id = ?", (test_id,)).fetchall()
+    ]
+    has_attempts = conn.execute(
+        "SELECT COUNT(*) AS c FROM test_attempts WHERE test_id = ?",
+        (test_id,),
+    ).fetchone()["c"] > 0
+
+    classrooms, students_list = _get_faculty_classrooms_and_students(conn, uid)
+    conn.close()
+    return render_template(
+        "test_builder.html",
+        mode="edit",
+        test=dict(test_row),
+        questions=parsed_questions,
+        assigned_student_ids=assigned_ids,
+        has_attempts=has_attempts,
+        classrooms=classrooms,
+        students_list=students_list,
+    )
+
+
+def _build_faculty_test_roster(conn, test_row):
+    """Build complete student-wise performance and proctoring roster for a test."""
+    test_id = test_row["id"]
+    assigned_ids = _get_test_assigned_student_ids(conn, test_row)
+    attempts = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ?",
+        (test_id,),
+    ).fetchall()
+    attempt_by_sid = {}
+    for att in attempts:
+        att = _finalize_expired_test_attempt(conn, test_row, att)
+        attempt_by_sid[int(att["student_id"])] = att
+        if int(att["student_id"]) not in assigned_ids:
+            assigned_ids.append(int(att["student_id"]))
+
+    roster = []
+    for sid in assigned_ids:
+        user_row = conn.execute(
+            "SELECT id, name, email, avatar FROM users WHERE id = ?",
+            (sid,),
+        ).fetchone()
+        if not user_row:
+            continue
+        att = attempt_by_sid.get(sid)
+        resolved_status = _resolve_student_test_status(test_row, att)
+        rem_sec = _compute_test_remaining(test_row, att) if (att and att["status"] == TEST_STATUS_ACTIVE) else 0
+
+        violations = []
+        if att:
+            v_rows = conn.execute(
+                """SELECT * FROM test_violations
+                   WHERE attempt_id = ?
+                   ORDER BY id DESC""",
+                (att["id"],),
+            ).fetchall()
+            violations = [dict(v) for v in v_rows]
+
+        tab_switches = sum(1 for v in violations if v["violation_type"] in ("tab_switch", "window_hidden", "window_blur"))
+        fullscreen_exits = sum(1 for v in violations if v["violation_type"] == "fullscreen_exit")
+        copy_attempts = sum(1 for v in violations if v["violation_type"] in ("copy_paste", "context_menu", "drag_drop"))
+        camera_drops = sum(1 for v in violations if v["violation_type"] in ("camera_disconnected", "camera_denied"))
+
+        roster.append({
+            "student_id": sid,
+            "student_name": user_row["name"],
+            "student_email": user_row["email"],
+            "avatar": user_row["avatar"] or "",
+            "attempt_id": att["id"] if att else None,
+            "status": resolved_status,
+            "raw_status": att["status"] if att else resolved_status,
+            "started_at": att["started_at"] if att else None,
+            "ended_at": att["ended_at"] if att else None,
+            "remaining_seconds": rem_sec,
+            "camera_permission": att["camera_permission"] if att else "pending",
+            "camera_connected": bool(att["camera_connected"]) if att else False,
+            "fullscreen_active": bool(att["fullscreen_active"]) if att else False,
+            "warning_count": att["warning_count"] if att else 0,
+            "max_warnings": att["max_warnings"] if att else int(test_row["max_warnings"] or TEST_MAX_WARNINGS),
+            "termination_reason": att["termination_reason"] if att else "",
+            "auto_score": float(att["auto_score"] or 0) if att else 0.0,
+            "manual_score": float(att["manual_score"] or 0) if att else 0.0,
+            "total_score": float(att["total_score"] or 0) if att else 0.0,
+            "max_marks": float(att["max_marks"] or test_row["total_marks"] or 0) if att else float(test_row["total_marks"] or 0),
+            "faculty_feedback": att["faculty_feedback"] if att else "",
+            "evaluated_at": att["evaluated_at"] if att else None,
+            "results_published": bool(att["results_published"]) if att else bool(test_row["results_published"]),
+            "tab_switches": tab_switches,
+            "fullscreen_exits": fullscreen_exits,
+            "copy_attempts": copy_attempts,
+            "camera_drops": camera_drops,
+            "violations": violations,
+        })
+
+    return roster
+
+
+@app.route("/faculty/tests/<int:test_id>")
+@login_required
+def faculty_test_manage(test_id):
+    if session.get("user_type") != "faculty":
+        flash("Unauthorized access.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute(
+        """SELECT t.*, c.class_name
+           FROM tests t
+           LEFT JOIN classrooms c ON c.id = t.classroom_id
+           WHERE t.id = ? AND t.faculty_id = ?""",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row:
+        conn.close()
+        flash("Test not found.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    questions = conn.execute(
+        "SELECT * FROM test_questions WHERE test_id = ? ORDER BY question_order ASC, id ASC",
+        (test_id,),
+    ).fetchall()
+    parsed_questions = []
+    for q in questions:
+        qd = dict(q)
+        qd["options"] = json.loads(q["options_json"] or "[]")
+        qd["correct_answers"] = json.loads(q["correct_answers_json"] or "[]")
+        qd["coding_problem"] = json.loads(q["coding_problem_json"] or "{}")
+        parsed_questions.append(qd)
+
+    roster = _build_faculty_test_roster(conn, test_row)
+    all_violations = conn.execute(
+        """SELECT v.*, u.name AS student_name, u.email AS student_email
+           FROM test_violations v
+           JOIN users u ON u.id = v.student_id
+           WHERE v.test_id = ?
+           ORDER BY v.id DESC LIMIT 200""",
+        (test_id,),
+    ).fetchall()
+
+    conn.close()
+
+    active_tab = request.args.get("tab", "submissions").strip()
+    if active_tab not in ("submissions", "proctoring", "questions", "violations"):
+        active_tab = "submissions"
+
+    stats = {
+        "assigned": len(roster),
+        "active": sum(1 for r in roster if r["status"] == TEST_STATUS_ACTIVE),
+        "submitted": sum(1 for r in roster if r["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED)),
+        "terminated": sum(1 for r in roster if r["status"] == TEST_STATUS_TERMINATED),
+        "missed": sum(1 for r in roster if r["status"] == TEST_STATUS_MISSED),
+        "total_warnings": sum(r["warning_count"] for r in roster),
+        "avg_score": round(
+            sum(r["total_score"] for r in roster if r["attempt_id"] and r["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED))
+            / max(1, sum(1 for r in roster if r["attempt_id"] and r["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED))),
+            2,
+        ),
+    }
+
+    return render_template(
+        "test_faculty_manage.html",
+        test=dict(test_row),
+        window_state=_get_test_window_state(test_row),
+        start_display=_format_test_dt(test_row["start_date"]),
+        deadline_display=_format_test_dt(test_row["deadline"]),
+        questions=parsed_questions,
+        roster=roster,
+        violations=[dict(v) for v in all_violations],
+        stats=stats,
+        active_tab=active_tab,
+        STATUS_TERMINATED=TEST_STATUS_TERMINATED,
+        STATUS_ACTIVE=TEST_STATUS_ACTIVE,
+    )
+
+
+@app.route("/faculty/tests/<int:test_id>/proctoring")
+@login_required
+def faculty_test_proctoring(test_id):
+    return redirect(url_for("faculty_test_manage", test_id=test_id, tab="proctoring"))
+
+
+@app.route("/api/faculty/tests/<int:test_id>/proctoring-feed")
+@login_required
+def api_faculty_proctoring_feed(test_id):
+    if session.get("user_type") != "faculty":
+        return jsonify({"status": "error", "message": "Unauthorized"}), 403
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute(
+        "SELECT * FROM tests WHERE id = ? AND faculty_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row:
+        conn.close()
+        return jsonify({"status": "error", "message": "Test not found"}), 404
+
+    roster = _build_faculty_test_roster(conn, test_row)
+    recent_violations = conn.execute(
+        """SELECT v.*, u.name AS student_name
+           FROM test_violations v
+           JOIN users u ON u.id = v.student_id
+           WHERE v.test_id = ?
+           ORDER BY v.id DESC LIMIT 30""",
+        (test_id,),
+    ).fetchall()
+    conn.close()
+
+    return jsonify({
+        "status": "ok",
+        "server_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "roster": roster,
+        "recent_violations": [dict(v) for v in recent_violations],
+    })
+
+
+@app.route("/faculty/tests/<int:test_id>/evaluate/<int:attempt_id>", methods=["GET", "POST"])
+@login_required
+def faculty_test_evaluate(test_id, attempt_id):
+    if session.get("user_type") != "faculty":
+        flash("Unauthorized access.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute(
+        "SELECT * FROM tests WHERE id = ? AND faculty_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row:
+        conn.close()
+        flash("Test not found.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    attempt_row = conn.execute(
+        """SELECT a.*, u.name AS student_name, u.email AS student_email
+           FROM test_attempts a
+           JOIN users u ON u.id = a.student_id
+           WHERE a.id = ? AND a.test_id = ?""",
+        (attempt_id, test_id),
+    ).fetchone()
+    if not attempt_row:
+        conn.close()
+        flash("Submission not found.", "danger")
+        return redirect(url_for("faculty_test_manage", test_id=test_id))
+
+    questions = conn.execute(
+        "SELECT * FROM test_questions WHERE test_id = ? ORDER BY question_order ASC, id ASC",
+        (test_id,),
+    ).fetchall()
+
+    if request.method == "POST":
+        auto_score = 0.0
+        manual_score = 0.0
+        max_marks = 0.0
+
+        for q in questions:
+            q_id = q["id"]
+            q_marks = float(q["marks"] or 0)
+            max_marks += q_marks
+
+            ans = conn.execute(
+                "SELECT * FROM test_answers WHERE attempt_id = ? AND question_id = ?",
+                (attempt_id, q_id),
+            ).fetchone()
+            if not ans:
+                conn.execute(
+                    """INSERT INTO test_answers (attempt_id, test_id, question_id, student_id, max_marks)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (attempt_id, test_id, q_id, attempt_row["student_id"], q_marks),
+                )
+                ans = conn.execute(
+                    "SELECT * FROM test_answers WHERE attempt_id = ? AND question_id = ?",
+                    (attempt_id, q_id),
+                ).fetchone()
+
+            raw_mark = request.form.get(f"marks_{q_id}", "").strip()
+            comment = request.form.get(f"comment_{q_id}", "").strip()
+
+            if raw_mark != "":
+                try:
+                    awarded = max(0.0, min(q_marks, float(raw_mark)))
+                except ValueError:
+                    awarded = float(ans["marks_awarded"] or 0)
+            else:
+                awarded = float(ans["marks_awarded"] or 0)
+
+            conn.execute(
+                "UPDATE test_answers SET marks_awarded = ?, evaluator_comment = ? WHERE id = ?",
+                (round(awarded, 2), comment, ans["id"]),
+            )
+            if int(ans["is_auto_evaluated"] or 0) == 1 and q["question_type"] == "mcq":
+                auto_score += awarded
+            elif int(ans["is_auto_evaluated"] or 0) == 1 and raw_mark == "":
+                auto_score += awarded
+            else:
+                manual_score += awarded
+
+        faculty_feedback = request.form.get("faculty_feedback", "").strip()
+        publish_now = 1 if request.form.get("publish_now") == "1" else int(attempt_row["results_published"] or 0)
+        total_score = round(auto_score + manual_score, 2)
+        new_status = attempt_row["status"]
+        if new_status != TEST_STATUS_TERMINATED:
+            new_status = TEST_STATUS_EVALUATED
+
+        conn.execute(
+            """UPDATE test_attempts
+               SET auto_score = ?, manual_score = ?, total_score = ?, max_marks = ?,
+                   faculty_feedback = ?, evaluated_by = ?, evaluated_at = CURRENT_TIMESTAMP,
+                   status = ?, results_published = ?
+               WHERE id = ?""",
+            (
+                round(auto_score, 2), round(manual_score, 2), total_score, round(max_marks, 2),
+                faculty_feedback, uid, new_status, publish_now, attempt_id,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        flash("Evaluation saved successfully.", "success")
+        return redirect(url_for("faculty_test_manage", test_id=test_id))
+
+    answers_rows = conn.execute(
+        "SELECT * FROM test_answers WHERE attempt_id = ?",
+        (attempt_id,),
+    ).fetchall()
+    answers_by_qid = {a["question_id"]: dict(a) for a in answers_rows}
+
+    qa_items = []
+    for q in questions:
+        qd = dict(q)
+        qd["options"] = json.loads(q["options_json"] or "[]")
+        qd["correct_answers"] = json.loads(q["correct_answers_json"] or "[]")
+        qd["coding_problem"] = json.loads(q["coding_problem_json"] or "{}")
+        ans = answers_by_qid.get(q["id"], {})
+        if ans:
+            try:
+                ans["selected_options"] = json.loads(ans.get("selected_options_json") or "[]")
+            except Exception:
+                ans["selected_options"] = []
+            try:
+                ans["code_output"] = json.loads(ans.get("code_output_json") or "{}")
+            except Exception:
+                ans["code_output"] = {}
+        else:
+            ans = {"selected_options": [], "code_output": {}, "answer_text": "", "code_submission": ""}
+        qa_items.append({"question": qd, "answer": ans})
+
+    violations = conn.execute(
+        "SELECT * FROM test_violations WHERE attempt_id = ? ORDER BY id ASC",
+        (attempt_id,),
+    ).fetchall()
+    conn.close()
+
+    return render_template(
+        "test_evaluate.html",
+        test=dict(test_row),
+        attempt=dict(attempt_row),
+        qa_items=qa_items,
+        violations=[dict(v) for v in violations],
+        STATUS_TERMINATED=TEST_STATUS_TERMINATED,
+    )
+
+
+@app.route("/faculty/tests/<int:test_id>/publish-results", methods=["POST"])
+@login_required
+def faculty_test_publish_results(test_id):
+    if session.get("user_type") != "faculty":
+        flash("Unauthorized.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute(
+        "SELECT * FROM tests WHERE id = ? AND faculty_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row:
+        conn.close()
+        flash("Test not found.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    conn.execute("UPDATE tests SET results_published = 1 WHERE id = ?", (test_id,))
+    attempts = conn.execute("SELECT * FROM test_attempts WHERE test_id = ?", (test_id,)).fetchall()
+    for att in attempts:
+        att = _finalize_expired_test_attempt(conn, test_row, att)
+        if att["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED):
+            next_status = TEST_STATUS_TERMINATED if att["status"] == TEST_STATUS_TERMINATED else TEST_STATUS_EVALUATED
+            conn.execute(
+                """UPDATE test_attempts
+                   SET results_published = 1,
+                       status = ?,
+                       evaluated_at = COALESCE(evaluated_at, CURRENT_TIMESTAMP),
+                       evaluated_by = COALESCE(evaluated_by, ?)
+                   WHERE id = ?""",
+                (next_status, uid, att["id"]),
+            )
+    conn.commit()
+    conn.close()
+    flash("Test results and feedback published to students.", "success")
+    return redirect(url_for("faculty_test_manage", test_id=test_id))
+
+
+@app.route("/faculty/tests/<int:test_id>/status", methods=["POST"])
+@login_required
+def faculty_test_toggle_status(test_id):
+    if session.get("user_type") != "faculty":
+        flash("Unauthorized.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    uid = session["user_id"]
+    action = (request.form.get("action") or "end").strip().lower()
+    next_url = request.form.get("next") or url_for("tests_hub")
+
+    conn = get_db()
+    test_row = conn.execute(
+        "SELECT * FROM tests WHERE id = ? AND faculty_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row:
+        conn.close()
+        flash("Test not found.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    now = datetime.now()
+    if action == "end":
+        conn.execute(
+            "UPDATE tests SET manual_status = 'ended', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (test_id,),
+        )
+        # Auto-submit any currently active in-progress attempts
+        active_attempts = conn.execute(
+            "SELECT * FROM test_attempts WHERE test_id = ? AND status = ?",
+            (test_id, TEST_STATUS_ACTIVE),
+        ).fetchall()
+        for att in active_attempts:
+            _finalize_test_attempt(
+                conn,
+                test_row,
+                att,
+                final_status=TEST_STATUS_SUBMITTED,
+                reason="Test ended manually by faculty.",
+            )
+        conn.commit()
+        conn.close()
+        flash(f'Test "{test_row["title"]}" has been ended.', "info")
+        return redirect(next_url)
+
+    # Activate (Upcoming -> Active) or Re-Activate (Historical/Ended -> Active)
+    start_dt = _parse_test_dt(test_row["start_date"])
+    end_dt = _parse_test_dt(test_row["deadline"])
+    new_start = test_row["start_date"]
+    new_deadline = test_row["deadline"]
+
+    if start_dt and start_dt > now:
+        new_start = now.strftime("%Y-%m-%dT%H:%M")
+    if end_dt and end_dt <= now:
+        new_deadline = ""
+
+    conn.execute(
+        """UPDATE tests
+           SET manual_status = 'active',
+               start_date = ?,
+               deadline = ?,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ?""",
+        (new_start, new_deadline, test_id),
+    )
+    conn.commit()
+    conn.close()
+    flash(f'Test "{test_row["title"]}" is now live and active for students.', "success")
+    return redirect(next_url)
+
+
+@app.route("/faculty/tests/<int:test_id>/delete", methods=["POST"])
+@login_required
+def faculty_test_delete(test_id):
+    if session.get("user_type") != "faculty":
+        flash("Unauthorized.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute("SELECT id, title FROM tests WHERE id = ? AND faculty_id = ?", (test_id, uid)).fetchone()
+    if not test_row:
+        conn.close()
+        flash("Test not found.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    conn.execute("DELETE FROM test_violations WHERE test_id = ?", (test_id,))
+    conn.execute("DELETE FROM test_answers WHERE test_id = ?", (test_id,))
+    conn.execute("DELETE FROM test_attempts WHERE test_id = ?", (test_id,))
+    conn.execute("DELETE FROM test_assignments WHERE test_id = ?", (test_id,))
+    conn.execute("DELETE FROM test_questions WHERE test_id = ?", (test_id,))
+    conn.execute("DELETE FROM tests WHERE id = ?", (test_id,))
+    conn.commit()
+    conn.close()
+    flash(f'Test "{test_row["title"]}" deleted.', "info")
+    return redirect(url_for("tests_hub"))
+
+
+@app.route("/faculty/tests/<int:test_id>/export-report")
+@login_required
+def faculty_test_export_report(test_id):
+    if session.get("user_type") != "faculty":
+        flash("Unauthorized.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute(
+        """SELECT t.*, c.class_name FROM tests t
+           LEFT JOIN classrooms c ON c.id = t.classroom_id
+           WHERE t.id = ? AND t.faculty_id = ?""",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row:
+        conn.close()
+        flash("Test not found.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    roster = _build_faculty_test_roster(conn, test_row)
+    conn.close()
+
+    lines = [
+        "=" * 95,
+        f"PROCTORING & PERFORMANCE REPORT: {test_row['title'].upper()}",
+        f"Subject: {test_row['subject'] or 'General'} | Classroom: {test_row['class_name'] or 'Selected Students'}",
+        f"Duration: {test_row['duration_minutes']} mins | Total Marks: {test_row['total_marks']}",
+        f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        "=" * 95,
+        "",
+        f"{'Student':<24} | {'Status':<38} | {'Score':<11} | {'Warn':<5} | {'Camera'}",
+        "-" * 95,
+    ]
+    for r in roster:
+        score_str = f"{r['total_score']}/{r['max_marks']}"
+        warn_str = f"{r['warning_count']}/{r['max_warnings']}"
+        cam_str = r["camera_permission"]
+        lines.append(
+            f"{r['student_name'][:23]:<24} | {r['status'][:37]:<38} | {score_str:<11} | {warn_str:<5} | {cam_str}"
+        )
+        if r["violations"]:
+            for v in reversed(r["violations"]):
+                lines.append(f"    -> [{v['created_at']}] ({v['violation_type']}) {v['message']}")
+
+    filename = f"test_{test_id}_Test_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+    return _quiz_txt_response(filename, "\n".join(lines))
+
+
+@app.route("/tests/<int:test_id>/enroll", methods=["POST"])
+@login_required
+def student_test_enroll(test_id):
+    if session.get("user_type") == "faculty":
+        return redirect(url_for("faculty_test_manage", test_id=test_id))
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute("SELECT * FROM tests WHERE id = ?", (test_id,)).fetchone()
+    if not test_row or not _is_student_assigned_to_test(conn, test_row, uid):
+        conn.close()
+        flash("You are not assigned to this test.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    if _get_test_window_state(test_row) == "Closed":
+        conn.close()
+        flash("This test deadline has already passed.", "warning")
+        return redirect(url_for("tests_hub"))
+
+    existing = conn.execute(
+        "SELECT id FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not existing:
+        initial_status = _get_test_window_state(test_row)
+        conn.execute(
+            """INSERT INTO test_attempts (
+                   test_id, student_id, status, enrolled_at, max_warnings, max_marks
+               ) VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?, ?)""",
+            (test_id, uid, initial_status, int(test_row["max_warnings"] or TEST_MAX_WARNINGS), float(test_row["total_marks"] or 0)),
+        )
+        conn.commit()
+    conn.close()
+    flash(f'Enrolled in "{test_row["title"]}".', "success")
+    if _get_test_window_state(test_row) == TEST_STATUS_ACTIVE:
+        return redirect(url_for("student_test_take", test_id=test_id))
+    return redirect(url_for("tests_hub"))
+
+
+@app.route("/tests/<int:test_id>/take")
+@login_required
+def student_test_take(test_id):
+    if session.get("user_type") == "faculty":
+        return redirect(url_for("faculty_test_manage", test_id=test_id))
+
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute(
+        """SELECT t.*, c.class_name, u.name AS faculty_name
+           FROM tests t
+           JOIN users u ON u.id = t.faculty_id
+           LEFT JOIN classrooms c ON c.id = t.classroom_id
+           WHERE t.id = ?""",
+        (test_id,),
+    ).fetchone()
+
+    if not test_row or not _is_student_assigned_to_test(conn, test_row, uid):
+        conn.close()
+        flash("Test not found or not assigned to you.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    attempt = _finalize_expired_test_attempt(conn, test_row, attempt)
+
+    resolved_status = _resolve_student_test_status(test_row, attempt)
+    if resolved_status in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED):
+        conn.close()
+        return redirect(url_for("student_test_result", test_id=test_id))
+    if resolved_status == TEST_STATUS_MISSED:
+        conn.close()
+        flash("The deadline for this test has passed (Missed).", "warning")
+        return redirect(url_for("tests_hub"))
+
+    if not attempt:
+        conn.execute(
+            """INSERT INTO test_attempts (
+                   test_id, student_id, status, enrolled_at, max_warnings, max_marks
+               ) VALUES (?, ?, ?, CURRENT_TIMESTAMP, ?, ?)""",
+            (test_id, uid, resolved_status, int(test_row["max_warnings"] or TEST_MAX_WARNINGS), float(test_row["total_marks"] or 0)),
+        )
+        conn.commit()
+        attempt = conn.execute(
+            "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+            (test_id, uid),
+        ).fetchone()
+
+    q_rows = conn.execute(
+        "SELECT * FROM test_questions WHERE test_id = ? ORDER BY question_order ASC, id ASC",
+        (test_id,),
+    ).fetchall()
+
+    # Strip correct answers and hidden test cases before rendering to client
+    safe_questions = []
+    for idx, q in enumerate(q_rows):
+        q_item = {
+            "id": q["id"],
+            "index": idx,
+            "question_type": q["question_type"],
+            "question_text": q["question_text"],
+            "marks": q["marks"],
+            "mcq_multiple": bool(q["mcq_multiple"]),
+            "options": json.loads(q["options_json"] or "[]"),
+        }
+        if q["question_type"] == "coding":
+            prob = json.loads(q["coding_problem_json"] or "{}")
+            sample_cases = [
+                {"input": tc.get("input", ""), "expected_output": tc.get("expected_output", "")}
+                for tc in (prob.get("test_cases") or [])
+                if not tc.get("is_hidden")
+            ]
+            q_item["coding_problem"] = {
+                "title": prob.get("title", ""),
+                "difficulty": prob.get("difficulty", "Medium"),
+                "constraints": prob.get("constraints", ""),
+                "sample_input": prob.get("sample_input", ""),
+                "sample_output": prob.get("sample_output", ""),
+                "languages": prob.get("languages") or ["python"],
+                "starter_code": prob.get("starter_code") or {},
+                "sample_cases": sample_cases,
+                "total_test_cases": len(prob.get("test_cases") or []),
+            }
+        safe_questions.append(q_item)
+
+    ans_rows = conn.execute(
+        "SELECT * FROM test_answers WHERE attempt_id = ?",
+        (attempt["id"],),
+    ).fetchall()
+    saved_answers = {}
+    for a in ans_rows:
+        saved_answers[str(a["question_id"])] = {
+            "selected_options": json.loads(a["selected_options_json"] or "[]"),
+            "answer_text": a["answer_text"] or "",
+            "code_submission": a["code_submission"] or "",
+            "code_language": a["code_language"] or "python",
+        }
+
+    violations = conn.execute(
+        "SELECT * FROM test_violations WHERE attempt_id = ? ORDER BY id DESC",
+        (attempt["id"],),
+    ).fetchall()
+
+    remaining_seconds = _compute_test_remaining(test_row, attempt) if attempt["status"] == TEST_STATUS_ACTIVE else int(test_row["duration_minutes"] or 30) * 60
+    conn.close()
+
+    return render_template(
+        "test_take.html",
+        test=dict(test_row),
+        attempt=dict(attempt),
+        questions=safe_questions,
+        saved_answers=saved_answers,
+        violations=[dict(v) for v in violations],
+        remaining_seconds=remaining_seconds,
+        window_state=_get_test_window_state(test_row),
+        start_display=_format_test_dt(test_row["start_date"]),
+        deadline_display=_format_test_dt(test_row["deadline"]),
+        STATUS_ACTIVE=TEST_STATUS_ACTIVE,
+        STATUS_UPCOMING=TEST_STATUS_UPCOMING,
+    )
+
+
+@app.route("/tests/<int:test_id>/results")
+@login_required
+def student_test_result(test_id):
+    uid = session["user_id"]
+    conn = get_db()
+    test_row = conn.execute(
+        """SELECT t.*, c.class_name, u.name AS faculty_name
+           FROM tests t
+           JOIN users u ON u.id = t.faculty_id
+           LEFT JOIN classrooms c ON c.id = t.classroom_id
+           WHERE t.id = ?""",
+        (test_id,),
+    ).fetchone()
+    if not test_row or not _is_student_assigned_to_test(conn, test_row, uid):
+        conn.close()
+        flash("Test not found.", "danger")
+        return redirect(url_for("tests_hub"))
+
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not attempt:
+        conn.close()
+        flash("You have not attempted this test yet.", "info")
+        return redirect(url_for("tests_hub"))
+
+    attempt = _finalize_expired_test_attempt(conn, test_row, attempt)
+    results_published = bool(int(test_row["results_published"] or 0) == 1 or int(attempt["results_published"] or 0) == 1)
+
+    questions = conn.execute(
+        "SELECT * FROM test_questions WHERE test_id = ? ORDER BY question_order ASC, id ASC",
+        (test_id,),
+    ).fetchall()
+    ans_rows = conn.execute("SELECT * FROM test_answers WHERE attempt_id = ?", (attempt["id"],)).fetchall()
+    ans_map = {a["question_id"]: dict(a) for a in ans_rows}
+
+    review_items = []
+    if results_published:
+        for q in questions:
+            qd = dict(q)
+            qd["options"] = json.loads(q["options_json"] or "[]")
+            qd["correct_answers"] = json.loads(q["correct_answers_json"] or "[]")
+            qd["coding_problem"] = json.loads(q["coding_problem_json"] or "{}")
+            ans = ans_map.get(q["id"], {})
+            if ans:
+                ans["selected_options"] = json.loads(ans.get("selected_options_json") or "[]")
+                try:
+                    ans["code_output"] = json.loads(ans.get("code_output_json") or "{}")
+                except Exception:
+                    ans["code_output"] = {}
+            review_items.append({"question": qd, "answer": ans})
+
+    violations = conn.execute(
+        "SELECT * FROM test_violations WHERE attempt_id = ? ORDER BY id ASC",
+        (attempt["id"],),
+    ).fetchall()
+    conn.close()
+
+    return render_template(
+        "test_result.html",
+        test=dict(test_row),
+        attempt=dict(attempt),
+        results_published=results_published,
+        review_items=review_items,
+        violations=[dict(v) for v in violations],
+        STATUS_TERMINATED=TEST_STATUS_TERMINATED,
+    )
+
+
+@app.route("/api/tests/<int:test_id>/start", methods=["POST"])
+@login_required
+def api_test_start(test_id):
+    if session.get("user_type") == "faculty":
+        return jsonify({"status": "error", "message": "Faculty cannot take tests as a student."}), 403
+
+    uid = session["user_id"]
+    data = request.get_json(silent=True) or {}
+    camera_permission = str(data.get("camera_permission") or "pending").strip().lower()
+    fullscreen_active = 1 if data.get("fullscreen_active") else 0
+
+    conn = get_db()
+    test_row = conn.execute("SELECT * FROM tests WHERE id = ?", (test_id,)).fetchone()
+    if not test_row or not _is_student_assigned_to_test(conn, test_row, uid):
+        conn.close()
+        return jsonify({"status": "error", "message": "Test not found or unauthorized."}), 404
+
+    window = _get_test_window_state(test_row)
+    if window == TEST_STATUS_UPCOMING:
+        conn.close()
+        return jsonify({"status": "error", "message": "This test has not started yet."}), 400
+    if window == "Closed":
+        conn.close()
+        return jsonify({"status": "error", "message": "The deadline for this test has passed."}), 400
+
+    if int(test_row["proctoring_enabled"] or 0) == 1 and int(test_row["require_camera"] or 0) == 1:
+        if camera_permission != "granted":
+            conn.close()
+            return jsonify({
+                "status": "error",
+                "message": "Camera permission is required before starting this proctored test.",
+            }), 400
+
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+
+    if attempt and attempt["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED):
+        conn.close()
+        return jsonify({"status": "error", "message": f"Test already finalized ({attempt['status']})."}), 400
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    if not attempt:
+        conn.execute(
+            """INSERT INTO test_attempts (
+                   test_id, student_id, status, enrolled_at, started_at, last_heartbeat_at,
+                   camera_permission, camera_connected, fullscreen_active, max_warnings, max_marks
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                test_id, uid, TEST_STATUS_ACTIVE, now_str, now_str, now_str,
+                camera_permission, 1 if camera_permission == "granted" else 0,
+                fullscreen_active, int(test_row["max_warnings"] or TEST_MAX_WARNINGS),
+                float(test_row["total_marks"] or 0),
+            ),
+        )
+    else:
+        conn.execute(
+            """UPDATE test_attempts
+               SET status = ?,
+                   started_at = COALESCE(started_at, ?),
+                   last_heartbeat_at = ?,
+                   camera_permission = ?,
+                   camera_connected = ?,
+                   fullscreen_active = ?
+               WHERE id = ?""",
+            (
+                TEST_STATUS_ACTIVE, now_str, now_str,
+                camera_permission, 1 if camera_permission == "granted" else 0,
+                fullscreen_active, attempt["id"],
+            ),
+        )
+    conn.commit()
+
+    updated = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    rem = _compute_test_remaining(test_row, updated)
+    conn.execute("UPDATE test_attempts SET time_remaining_seconds = ? WHERE id = ?", (rem, updated["id"]))
+    conn.commit()
+    conn.close()
+
+    return jsonify({
+        "status": "ok",
+        "attempt_id": updated["id"],
+        "remaining_seconds": rem,
+        "warning_count": updated["warning_count"],
+        "max_warnings": updated["max_warnings"],
+    })
+
+
+@app.route("/api/tests/<int:test_id>/autosave", methods=["POST"])
+@login_required
+def api_test_autosave(test_id):
+    uid = session["user_id"]
+    data = request.get_json(silent=True) or {}
+    conn = get_db()
+
+    test_row = conn.execute("SELECT * FROM tests WHERE id = ?", (test_id,)).fetchone()
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row or not attempt:
+        conn.close()
+        return jsonify({"status": "error", "message": "Active attempt not found."}), 404
+
+    attempt = _finalize_expired_test_attempt(conn, test_row, attempt)
+    if attempt["status"] != TEST_STATUS_ACTIVE:
+        conn.close()
+        return jsonify({"status": "closed", "attempt_status": attempt["status"]}), 409
+
+    answers_payload = data.get("answers")
+    if isinstance(answers_payload, dict):
+        questions = conn.execute("SELECT * FROM test_questions WHERE test_id = ?", (test_id,)).fetchall()
+        q_by_id = {str(q["id"]): q for q in questions}
+        for qid_key, payload in answers_payload.items():
+            q_row = q_by_id.get(str(qid_key))
+            if q_row and isinstance(payload, dict):
+                _save_test_answer_payload(conn, attempt["id"], test_id, uid, q_row, payload)
+    elif data.get("question_id"):
+        q_row = conn.execute(
+            "SELECT * FROM test_questions WHERE id = ? AND test_id = ?",
+            (int(data["question_id"]), test_id),
+        ).fetchone()
+        if q_row:
+            _save_test_answer_payload(conn, attempt["id"], test_id, uid, q_row, data)
+
+    rem = _compute_test_remaining(test_row, attempt)
+    conn.execute(
+        "UPDATE test_attempts SET last_heartbeat_at = CURRENT_TIMESTAMP, time_remaining_seconds = ? WHERE id = ?",
+        (rem, attempt["id"]),
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({
+        "status": "ok",
+        "saved_at": datetime.now().strftime("%H:%M:%S"),
+        "remaining_seconds": rem,
+    })
+
+
+@app.route("/api/tests/<int:test_id>/run-code", methods=["POST"])
+@login_required
+def api_test_run_code(test_id):
+    uid = session["user_id"]
+    data = request.get_json(silent=True) or {}
+    qid = data.get("question_id")
+    code = str(data.get("code_submission") or "")
+    language = str(data.get("code_language") or "python").strip().lower()
+
+    conn = get_db()
+    test_row = conn.execute("SELECT * FROM tests WHERE id = ?", (test_id,)).fetchone()
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row or not attempt or attempt["status"] != TEST_STATUS_ACTIVE:
+        conn.close()
+        return jsonify({"status": "error", "message": "Active test attempt required."}), 400
+
+    q_row = conn.execute(
+        "SELECT * FROM test_questions WHERE id = ? AND test_id = ? AND question_type = 'coding'",
+        (int(qid or 0), test_id),
+    ).fetchone()
+    if not q_row:
+        conn.close()
+        return jsonify({"status": "error", "message": "Coding question not found."}), 404
+
+    _save_test_answer_payload(conn, attempt["id"], test_id, uid, q_row, {
+        "code_submission": code,
+        "code_language": language,
+    })
+    conn.commit()
+    conn.close()
+
+    coding_prob = json.loads(q_row["coding_problem_json"] or "{}")
+    eval_res = _evaluate_coding_question(code, language, coding_prob, marks=q_row["marks"], sample_only=True)
+    return jsonify({"status": "ok", "run_result": eval_res})
+
+
+@app.route("/api/tests/<int:test_id>/camera-status", methods=["POST"])
+@login_required
+def api_test_camera_status(test_id):
+    uid = session["user_id"]
+    data = request.get_json(silent=True) or {}
+    permission = str(data.get("camera_permission") or "pending").strip().lower()
+    connected = 1 if data.get("camera_connected") else 0
+
+    conn = get_db()
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not attempt:
+        conn.close()
+        return jsonify({"status": "ok"})
+
+    conn.execute(
+        "UPDATE test_attempts SET camera_permission = ?, camera_connected = ? WHERE id = ?",
+        (permission, connected, attempt["id"]),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"status": "ok", "camera_permission": permission, "camera_connected": bool(connected)})
+
+
+@app.route("/api/tests/<int:test_id>/proctor-event", methods=["POST"])
+@login_required
+def api_test_proctor_event(test_id):
+    uid = session["user_id"]
+    data = request.get_json(silent=True) or {}
+    violation_type = str(data.get("violation_type") or "unknown").strip().lower()
+    raw_message = str(data.get("message") or "").strip()
+    details = str(data.get("details") or "").strip()
+    counted_as_warning = 0 if (data.get("counted_as_warning") is False or violation_type == "restriction_note") else 1
+    answers_snapshot = data.get("answers")
+
+    conn = get_db()
+    test_row = conn.execute("SELECT * FROM tests WHERE id = ?", (test_id,)).fetchone()
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+
+    if not test_row or not attempt:
+        conn.close()
+        return jsonify({"status": "error", "message": "Attempt not found."}), 404
+
+    attempt = _finalize_expired_test_attempt(conn, test_row, attempt)
+    if attempt["status"] != TEST_STATUS_ACTIVE:
+        conn.close()
+        return jsonify({
+            "status": "ok",
+            "terminated": attempt["status"] == TEST_STATUS_TERMINATED,
+            "attempt_status": attempt["status"],
+            "warning_count": attempt["warning_count"],
+            "max_warnings": attempt["max_warnings"],
+        })
+
+    # Server-side debouncing for continuous or simultaneous focus/fullscreen events
+    focus_group = {"tab_switch", "window_blur", "window_hidden", "fullscreen_exit"}
+    if counted_as_warning == 1:
+        last_v = conn.execute(
+            """SELECT violation_type, created_at
+               FROM test_violations
+               WHERE attempt_id = ? AND counted_as_warning = 1
+               ORDER BY id DESC LIMIT 1""",
+            (attempt["id"],),
+        ).fetchone()
+        if last_v and last_v["created_at"]:
+            last_dt = _parse_test_dt(last_v["created_at"])
+            if last_dt and (datetime.now() - last_dt).total_seconds() < TEST_FOCUS_DEBOUNCE_SECONDS:
+                if violation_type in focus_group and last_v["violation_type"] in focus_group:
+                    conn.close()
+                    return jsonify({
+                        "status": "ok",
+                        "debounced": True,
+                        "terminated": False,
+                        "warning_count": attempt["warning_count"],
+                        "max_warnings": attempt["max_warnings"],
+                        "attempt_status": attempt["status"],
+                    })
+
+    max_warnings = int(attempt["max_warnings"] or test_row["max_warnings"] or TEST_MAX_WARNINGS)
+    current_warnings = int(attempt["warning_count"] or 0)
+
+    if counted_as_warning == 1:
+        new_warnings = min(max_warnings, current_warnings + 1)
+    else:
+        new_warnings = current_warnings
+
+    default_msgs = {
+        "tab_switch": "Tab switching detected. Please remain on the examination page.",
+        "fullscreen_exit": "Full-screen mode exited.",
+        "window_blur": "Browser window focus lost.",
+        "window_hidden": "Browser window minimized or hidden.",
+        "copy_paste": "Restricted copy-paste activity detected.",
+        "context_menu": "Right-click / context menu is disabled during the exam.",
+        "drag_drop": "Drag-and-drop action is disabled during the exam.",
+        "camera_disconnected": "Camera access was interrupted or disconnected.",
+    }
+    base_msg = raw_message or default_msgs.get(violation_type, "Exam proctoring violation detected.")
+
+    if counted_as_warning == 1 and new_warnings >= max_warnings:
+        formatted_msg = f"Warning {new_warnings}/{max_warnings}: Maximum warning limit reached. Your test has been terminated."
+    elif counted_as_warning == 1:
+        formatted_msg = f"Warning {new_warnings}/{max_warnings}: {base_msg}"
+    else:
+        formatted_msg = base_msg
+
+    cur = conn.execute(
+        """INSERT INTO test_violations (
+               attempt_id, test_id, student_id, violation_type,
+               warning_number, message, details, counted_as_warning
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            attempt["id"], test_id, uid, violation_type,
+            new_warnings if counted_as_warning else 0,
+            formatted_msg, details, counted_as_warning,
+        ),
+    )
+
+    if violation_type == "camera_disconnected":
+        conn.execute("UPDATE test_attempts SET camera_connected = 0, camera_permission = 'interrupted' WHERE id = ?", (attempt["id"],))
+    elif violation_type == "fullscreen_exit":
+        conn.execute("UPDATE test_attempts SET fullscreen_active = 0 WHERE id = ?", (attempt["id"],))
+
+    terminated = False
+    termination_reason = ""
+    if counted_as_warning == 1:
+        conn.execute("UPDATE test_attempts SET warning_count = ? WHERE id = ?", (new_warnings, attempt["id"]))
+        if new_warnings >= max_warnings:
+            terminated = True
+            termination_reason = f"Terminated after {new_warnings}/{max_warnings} warnings (last trigger: {base_msg})"
+            _finalize_test_attempt(
+                conn,
+                test_row,
+                attempt,
+                final_status=TEST_STATUS_TERMINATED,
+                reason=termination_reason,
+                answers_map=answers_snapshot,
+            )
+
+    conn.commit()
+    v_row = conn.execute("SELECT * FROM test_violations WHERE id = ?", (cur.lastrowid,)).fetchone()
+    conn.close()
+
+    return jsonify({
+        "status": "ok",
+        "debounced": False,
+        "terminated": terminated,
+        "termination_reason": termination_reason,
+        "warning_count": new_warnings,
+        "max_warnings": max_warnings,
+        "message": formatted_msg,
+        "attempt_status": TEST_STATUS_TERMINATED if terminated else TEST_STATUS_ACTIVE,
+        "violation": dict(v_row) if v_row else None,
+        "redirect_url": url_for("student_test_result", test_id=test_id),
+    })
+
+
+@app.route("/api/tests/<int:test_id>/heartbeat", methods=["POST"])
+@login_required
+def api_test_heartbeat(test_id):
+    uid = session["user_id"]
+    data = request.get_json(silent=True) or {}
+    conn = get_db()
+    test_row = conn.execute("SELECT * FROM tests WHERE id = ?", (test_id,)).fetchone()
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row or not attempt:
+        conn.close()
+        return jsonify({"status": "error"}), 404
+
+    attempt = _finalize_expired_test_attempt(conn, test_row, attempt)
+    if attempt["status"] != TEST_STATUS_ACTIVE:
+        conn.close()
+        return jsonify({
+            "status": "ok",
+            "attempt_status": attempt["status"],
+            "remaining_seconds": 0,
+            "warning_count": attempt["warning_count"],
+            "redirect_url": url_for("student_test_result", test_id=test_id),
+        })
+
+    rem = _compute_test_remaining(test_row, attempt)
+    fs_active = 1 if data.get("fullscreen_active") else 0
+    cam_conn = 1 if data.get("camera_connected") else 0
+    conn.execute(
+        """UPDATE test_attempts
+           SET last_heartbeat_at = CURRENT_TIMESTAMP,
+               time_remaining_seconds = ?,
+               fullscreen_active = ?,
+               camera_connected = ?
+           WHERE id = ?""",
+        (rem, fs_active, cam_conn, attempt["id"]),
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({
+        "status": "ok",
+        "attempt_status": TEST_STATUS_ACTIVE,
+        "remaining_seconds": rem,
+        "warning_count": attempt["warning_count"],
+    })
+
+
+@app.route("/api/tests/<int:test_id>/submit", methods=["POST"])
+@login_required
+def api_test_submit(test_id):
+    uid = session["user_id"]
+    data = request.get_json(silent=True) or {}
+    answers_map = data.get("answers")
+
+    conn = get_db()
+    test_row = conn.execute("SELECT * FROM tests WHERE id = ?", (test_id,)).fetchone()
+    attempt = conn.execute(
+        "SELECT * FROM test_attempts WHERE test_id = ? AND student_id = ?",
+        (test_id, uid),
+    ).fetchone()
+    if not test_row or not attempt:
+        conn.close()
+        return jsonify({"status": "error", "message": "Attempt not found."}), 404
+
+    if attempt["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED):
+        conn.close()
+        return jsonify({
+            "status": "ok",
+            "already_submitted": True,
+            "attempt_status": attempt["status"],
+            "redirect_url": url_for("student_test_result", test_id=test_id),
+        })
+
+    _finalize_test_attempt(
+        conn,
+        test_row,
+        attempt,
+        final_status=TEST_STATUS_SUBMITTED,
+        reason=str(data.get("reason") or "Submitted by student."),
+        answers_map=answers_map,
+    )
+    conn.commit()
+    conn.close()
+
+    return jsonify({
+        "status": "ok",
+        "attempt_status": TEST_STATUS_SUBMITTED,
+        "message": "Test submitted successfully.",
+        "redirect_url": url_for("student_test_result", test_id=test_id),
+    })
+
+
 @app.route("/api/reminders")
 @login_required
 def api_reminders():
@@ -7005,8 +8961,64 @@ def api_notifications():
                     "url": url_for("quiz") + f"?view_quiz={qsub['quiz_id']}"
                 })
 
+            # 5. Proctored test terminations and submissions for faculty
+            recent_test_events = conn.execute(
+                """SELECT a.id, a.test_id, a.status, a.warning_count, a.max_warnings,
+                          a.termination_reason, a.ended_at, a.total_score, a.max_marks,
+                          u.name AS student_name, t.title AS test_title
+                   FROM test_attempts a
+                   JOIN tests t ON t.id = a.test_id
+                   JOIN users u ON u.id = a.student_id
+                   WHERE t.faculty_id = ?
+                     AND a.status IN (?, ?, ?)
+                   ORDER BY a.id DESC LIMIT 6""",
+                (uid, TEST_STATUS_TERMINATED, TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED),
+            ).fetchall()
+            for te in recent_test_events:
+                is_term = te["status"] == TEST_STATUS_TERMINATED
+                notifications.append({
+                    "id": f"testatt-{te['id']}-{1 if is_term else 0}",
+                    "type": "proctoring_alert" if is_term else "test_submission",
+                    "icon": "fas fa-triangle-exclamation text-danger" if is_term else "fas fa-file-signature text-primary",
+                    "title": f"{'Exam Terminated' if is_term else 'Test Submitted'}: {te['test_title']}",
+                    "text": (
+                        f"{te['student_name']} reached {te['warning_count']}/{te['max_warnings']} warnings ({te['termination_reason'] or 'Max warnings'})."
+                        if is_term
+                        else f"{te['student_name']} submitted ({te['total_score']}/{te['max_marks']} auto-scored, warnings: {te['warning_count']}/{te['max_warnings']})."
+                    ),
+                    "time": te["ended_at"] or "Recently",
+                    "url": url_for("faculty_test_manage", test_id=te["test_id"], tab="proctoring" if is_term else "submissions"),
+                })
+
         else:
             # Student notifications:
+            # -1. Assigned active/upcoming tests & published test results
+            try:
+                st_tests = _fetch_student_tests_for_user(conn, uid)
+                for st in st_tests[:4]:
+                    if st["resolved_status"] == TEST_STATUS_ACTIVE:
+                        notifications.append({
+                            "id": f"testactive-{st['id']}",
+                            "type": "test",
+                            "icon": "fas fa-laptop-code text-primary",
+                            "title": f"Proctored Test Active: {st['title']}",
+                            "text": f"{st['faculty_name']} • {st['duration_minutes']} mins • {st['total_marks']} marks. Click to open Tests.",
+                            "time": st["start_display"] or "Active Now",
+                            "url": url_for("tests_hub"),
+                        })
+                    elif st["results_available"] and st.get("attempt"):
+                        att = st["attempt"]
+                        notifications.append({
+                            "id": f"testres-{st['id']}-{att['id']}",
+                            "type": "test_result",
+                            "icon": "fas fa-award text-success",
+                            "title": f"Test Results Published: {st['title']}",
+                            "text": f"Score: {att['total_score']}/{att['max_marks']}. Click to view feedback.",
+                            "time": att.get("evaluated_at") or "Published",
+                            "url": url_for("student_test_result", test_id=st["id"]),
+                        })
+            except Exception:
+                pass
             # 0. Active live quizzes assigned by faculty
             active_quizzes = conn.execute(
                 """SELECT q.id, q.title, q.subject, q.duration_minutes, q.started_at, q.created_at,

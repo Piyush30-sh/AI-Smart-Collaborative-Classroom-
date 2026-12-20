@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+{% block title %}My Tests &amp; Exams — AI SmartClass{% endblock %}
+
+{% block extra_css %}
+<style>
+  .student-tests-hero {
+    background: linear-gradient(135deg, #0f766e 0%, #0891b2 55%, #2563eb 100%);
+    border-radius: 20px;
+    color: #fff;
+    padding: 2.2rem 2rem;
+    margin-bottom: 1.75rem;
+    box-shadow: 0 12px 30px -8px rgba(8, 145, 178, 0.35);
+  }
+  .hero-stat-box {
+    background: rgba(15, 23, 42, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    backdrop-filter: blur(8px);
+    color: #ffffff;
+    border-radius: 16px;
+    padding: 0.75rem 1.15rem;
+    min-width: 98px;
+    text-align: center;
+    text-decoration: none;
+    transition: transform 0.18s ease, background 0.18s ease;
+  }
+  .hero-stat-box:hover {
+    transform: translateY(-2px);
+    background: rgba(15, 23, 42, 0.36);
+    color: #ffffff;
+  }
+  .student-test-card {
+    background: var(--bs-card-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 18px;
+    padding: 1.4rem;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  }
+  .student-test-card:hover {
+    transform: translateY(-2px);
+    border-color: #0891b2;
+    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-4">
+
+  <div class="student-tests-hero d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+    <div>
+      <span class="badge bg-white text-dark fw-bold px-3 py-1 rounded-pill mb-2">
+        <i class="fas fa-laptop-code text-primary me-1"></i> Online Proctored Assessments
+      </span>
+      <h1 class="h2 fw-bold mb-1">Assigned Tests &amp; Examinations</h1>
+      <p class="mb-0 text-white text-opacity-75">
+        Attempt MCQ, Q&amp;A, and Coding tests in a secure full-screen environment and track your published results.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{{ url_for('tests_hub', status=STATUS_ACTIVE) }}" class="hero-stat-box">
+        <div class="h4 fw-bold mb-0">{{ counts[STATUS_ACTIVE]|default(0) }}</div>
+        <small class="fw-semibold opacity-90">Active</small>
+      </a>
+      <a href="{{ url_for('tests_hub', status=STATUS_UPCOMING) }}" class="hero-stat-box">
+        <div class="h4 fw-bold mb-0">{{ counts[STATUS_UPCOMING]|default(0) }}</div>
+        <small class="fw-semibold opacity-90">Upcoming</small>
+      </a>
+      <a href="{{ url_for('tests_hub', status=STATUS_EVALUATED) }}" class="hero-stat-box">
+        <div class="h4 fw-bold mb-0">{{ counts[STATUS_EVALUATED]|default(0) }}</div>
+        <small class="fw-semibold opacity-90">Evaluated</small>
+      </a>
+    </div>
+  </div>
+
+  <!-- Filter Pills -->
+  <div class="d-flex flex-wrap gap-2 mb-4">
+    {% set filters = ['all', STATUS_ACTIVE, STATUS_UPCOMING, STATUS_SUBMITTED, STATUS_EVALUATED, STATUS_MISSED, STATUS_TERMINATED] %}
+    {% for f in filters %}
+    <a href="{{ url_for('tests_hub', status=f) }}"
+       class="btn btn-sm rounded-pill px-3 fw-semibold {% if status_filter == f %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+      {% if f == 'all' %}All Tests ({{ tests|length }}){% else %}{{ f }} ({{ counts[f]|default(0) }}){% endif %}
+    </a>
+    {% endfor %}
+  </div>
+
+  {% set filtered_tests = tests if status_filter == 'all' else tests|selectattr('resolved_status', 'equalto', status_filter)|list %}
+  {% if filtered_tests %}
+  <div class="row g-4">
+    {% for t in filtered_tests %}
+    {% set st = t.resolved_status %}
+    <div class="col-lg-6">
+      <div class="student-test-card h-100 d-flex flex-column justify-content-between">
+        <div>
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+            <div>
+              <div class="d-flex flex-wrap gap-2 mb-1">
+                {% if st == STATUS_ACTIVE %}
+                <span class="badge bg-success rounded-pill px-3"><i class="fas fa-bolt me-1"></i>Active</span>
+                {% elif st == STATUS_UPCOMING %}
+                <span class="badge bg-info text-dark rounded-pill px-3"><i class="fas fa-clock me-1"></i>Upcoming</span>
+                {% elif st == STATUS_SUBMITTED %}
+                <span class="badge bg-primary rounded-pill px-3"><i class="fas fa-paper-plane me-1"></i>Submitted</span>
+                {% elif st == STATUS_EVALUATED %}
+                <span class="badge bg-success rounded-pill px-3"><i class="fas fa-award me-1"></i>Evaluated</span>
+                {% elif st == STATUS_MISSED %}
+                <span class="badge bg-secondary rounded-pill px-3"><i class="fas fa-calendar-xmark me-1"></i>Missed</span>
+                {% else %}
+                <span class="badge bg-danger rounded-pill px-3"><i class="fas fa-ban me-1"></i>{{ st }}</span>
+                {% endif %}
+
+                {% if t.proctoring_enabled %}
+                <span class="badge bg-warning-subtle text-warning border border-warning-subtle rounded-pill px-2.5">
+                  <i class="fas fa-video me-1"></i>Proctored (Max {{ t.max_warnings }} Warnings)
+                </span>
+                {% endif %}
+              </div>
+              <h4 class="fw-bold mb-1">{{ t.title }}</h4>
+              <div class="small text-muted">
+                Prof. {{ t.faculty_name }}
+                {% if t.class_name %} • {{ t.class_name }}{% endif %}
+                {% if t.subject %} • {{ t.subject }}{% endif %}
+              </div>
+            </div>
+          </div>
+
+          {% if t.description %}
+          <p class="small text-muted mb-3">{{ t.description }}</p>
+          {% endif %}
+
+          <div class="row g-2 mb-3">
+            <div class="col-4">
+              <div class="p-2 rounded-3 bg-body-tertiary border text-center">
+                <div class="fw-bold">{{ t.question_count }}</div>
+                <small class="text-muted" style="font-size:0.72rem;">
+                  MCQ {{ t.mcq_count }} • Q&amp;A {{ t.qa_count }} • Code {{ t.coding_count }}
+                </small>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="p-2 rounded-3 bg-body-tertiary border text-center">
+                <div class="fw-bold">{{ t.duration_minutes }} mins</div>
+                <small class="text-muted" style="font-size:0.72rem;">Time Limit</small>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="p-2 rounded-3 bg-body-tertiary border text-center">
+                <div class="fw-bold">{{ t.total_marks }}</div>
+                <small class="text-muted" style="font-size:0.72rem;">Total Marks</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="d-flex flex-wrap gap-3 small text-muted mb-3">
+            <span><i class="far fa-calendar me-1 text-primary"></i>Start: <strong>{{ t.start_display or 'Available Now' }}</strong></span>
+            <span><i class="far fa-calendar-xmark me-1 text-danger"></i>Deadline: <strong>{{ t.deadline_display or 'Open' }}</strong></span>
+          </div>
+
+          {% if t.instructions %}
+          <div class="p-2.5 rounded-3 bg-body-tertiary border small text-muted mb-3">
+            <strong>Instructions:</strong> {{ t.instructions }}
+          </div>
+          {% endif %}
+        </div>
+
+        <div class="pt-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+          {% if st == STATUS_ACTIVE %}
+            {% if t.attempt and t.attempt.started_at %}
+            <span class="small text-info fw-semibold"><i class="fas fa-spinner fa-spin me-1"></i>Attempt In Progress</span>
+            <a href="{{ url_for('student_test_take', test_id=t.id) }}" class="btn btn-primary rounded-pill px-4 fw-bold">
+              <i class="fas fa-play me-1"></i> Resume Test
+            </a>
+            {% else %}
+            <span class="small text-muted">{% if t.attempt %}Enrolled • Ready{% else %}Not yet started{% endif %}</span>
+            <a href="{{ url_for('student_test_take', test_id=t.id) }}" class="btn btn-success rounded-pill px-4 fw-bold shadow-sm">
+              <i class="fas fa-shield-halved me-1"></i> Start Proctored Test
+            </a>
+            {% endif %}
+          {% elif st == STATUS_UPCOMING %}
+            {% if t.attempt %}
+            <span class="small text-success fw-semibold"><i class="fas fa-check-circle me-1"></i>Enrolled</span>
+            <button class="btn btn-outline-secondary rounded-pill px-4" disabled>Starts {{ t.start_display }}</button>
+            {% else %}
+            <span class="small text-muted">Enroll ahead of start time</span>
+            <form method="POST" action="{{ url_for('student_test_enroll', test_id=t.id) }}">
+              <button type="submit" class="btn btn-outline-primary rounded-pill px-4 fw-semibold">
+                <i class="fas fa-user-check me-1"></i> Enroll in Test
+              </button>
+            </form>
+            {% endif %}
+          {% elif st in (STATUS_SUBMITTED, STATUS_EVALUATED, STATUS_TERMINATED) %}
+            <div class="small">
+              {% if t.results_available and t.attempt %}
+              <strong class="text-success">Score: {{ t.attempt.total_score }} / {{ t.attempt.max_marks }}</strong>
+              {% else %}
+              <span class="text-muted">Awaiting faculty evaluation &amp; publish</span>
+              {% endif %}
+            </div>
+            <a href="{{ url_for('student_test_result', test_id=t.id) }}" class="btn btn-outline-primary rounded-pill px-4 fw-semibold">
+              <i class="fas fa-eye me-1"></i> {% if t.results_available %}View Results &amp; Feedback{% else %}View Submission Status{% endif %}
+            </a>
+          {% else %}
+            <span class="small text-muted">Deadline passed without submission</span>
+            <span class="badge bg-secondary-subtle text-secondary">Missed</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card border-0 shadow-sm rounded-4 p-5 text-center">
+    <i class="fas fa-laptop-code text-primary fs-1 mb-3"></i>
+    <h4 class="fw-bold">No Tests Found</h4>
+    <p class="text-muted mb-0">No assigned tests match the current filter.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,370 @@
+{% extends "base.html" %}
+{% block title %}Tests &amp; Online Proctoring — Faculty Hub{% endblock %}
+
+{% block extra_css %}
+<style>
+  .tests-hero {
+    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 55%, #0ea5e9 100%);
+    border-radius: 20px;
+    color: #fff;
+    padding: 2.25rem 2rem;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 12px 30px -8px rgba(37, 99, 235, 0.35);
+    margin-bottom: 1.75rem;
+  }
+  .tests-hero::after {
+    content: "";
+    position: absolute;
+    top: -40%;
+    right: -8%;
+    width: 340px;
+    height: 340px;
+    background: radial-gradient(circle, rgba(255,255,255,0.16) 0%, transparent 70%);
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  .test-kpi-card {
+    background: var(--bs-card-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 16px;
+    padding: 1.25rem 1.35rem;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+  }
+  .test-kpi-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+  }
+  .test-card {
+    background: var(--bs-card-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 18px;
+    padding: 1.4rem;
+    transition: all 0.2s ease;
+  }
+  .test-card:hover {
+    border-color: #2563eb;
+    box-shadow: 0 12px 26px rgba(37, 99, 235, 0.10);
+  }
+  .test-card.is-active-pulse {
+    border-color: #10b981;
+    box-shadow: 0 0 0 1px #10b981, 0 8px 20px rgba(16, 185, 129, 0.15);
+  }
+  .live-badge-glow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    animation: testLiveGlow 1.8s infinite;
+  }
+  @keyframes testLiveGlow {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.65; }
+  }
+  .test-desc-box {
+    background: var(--bs-tertiary-bg, #f8fafc);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 12px;
+    padding: 0.75rem 0.9rem;
+  }
+  .status-pill {
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-4">
+
+  <!-- Hero Banner -->
+  <div class="tests-hero d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3">
+    <div class="position-relative" style="z-index:1;">
+      <span class="badge bg-white text-primary fw-bold px-3 py-1 rounded-pill mb-2">
+        <i class="fas fa-shield-halved me-1"></i> Proctored Assessment Center
+      </span>
+      <h1 class="h2 fw-bold mb-1">Tests &amp; Online Exam Proctoring</h1>
+      <p class="mb-0 text-white text-opacity-75">
+        Create MCQ, Q&amp;A, and Coding assessments with full-screen enforcement, camera verification, and live anti-cheating monitoring.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2 position-relative" style="z-index:1;">
+      <a href="{{ url_for('faculty_test_create') }}" class="btn btn-light text-primary fw-bold rounded-pill px-4 py-2 shadow-sm">
+        <i class="fas fa-plus-circle me-1"></i> Create New Test
+      </a>
+    </div>
+  </div>
+
+  <!-- KPI Row -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-xl-3">
+      <div class="test-kpi-card h-100">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <small class="text-muted text-uppercase fw-semibold">Total Tests</small>
+            <div class="h2 fw-bold mb-0 mt-1">{{ total_tests }}</div>
+          </div>
+          <div class="p-3 rounded-3 bg-primary bg-opacity-10 text-primary">
+            <i class="fas fa-file-signature fs-4"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-xl-3">
+      <div class="test-kpi-card h-100">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <small class="text-muted text-uppercase fw-semibold">Active Now</small>
+            <div class="h2 fw-bold mb-0 mt-1 text-success">{{ active_tests_count }}</div>
+          </div>
+          <div class="p-3 rounded-3 bg-success bg-opacity-10 text-success">
+            <i class="fas fa-bolt fs-4"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-xl-3">
+      <div class="test-kpi-card h-100">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <small class="text-muted text-uppercase fw-semibold">Pending Evaluation</small>
+            <div class="h2 fw-bold mb-0 mt-1 text-warning">{{ pending_evaluations }}</div>
+          </div>
+          <div class="p-3 rounded-3 bg-warning bg-opacity-10 text-warning">
+            <i class="fas fa-pen-to-square fs-4"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-xl-3">
+      <div class="test-kpi-card h-100">
+        <div class="d-flex justify-content-between align-items-center">
+          <div>
+            <small class="text-muted text-uppercase fw-semibold">Terminated (5/5)</small>
+            <div class="h2 fw-bold mb-0 mt-1 text-danger">{{ proctoring_alerts }}</div>
+          </div>
+          <div class="p-3 rounded-3 bg-danger bg-opacity-10 text-danger">
+            <i class="fas fa-triangle-exclamation fs-4"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- View Filter Tabs: All / Current (Live) / Upcoming / Historical -->
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{{ url_for('tests_hub', view='all') }}"
+         class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+        <i class="fas fa-layer-group me-1"></i> All Assigned ({{ total_tests }})
+      </a>
+      <a href="{{ url_for('tests_hub', view='current') }}"
+         class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'current' %}btn-success{% else %}btn-outline-success{% endif %}">
+        <i class="fas fa-bolt me-1"></i> Current / Live ({{ active_tests_count }})
+      </a>
+      <a href="{{ url_for('tests_hub', view='upcoming') }}"
+         class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'upcoming' %}btn-info text-dark{% else %}btn-outline-info{% endif %}">
+        <i class="fas fa-clock me-1"></i> Upcoming ({{ upcoming_tests_count }})
+      </a>
+      <a href="{{ url_for('tests_hub', view='historical') }}"
+         class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'historical' %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+        <i class="fas fa-history me-1"></i> Historical / Ended ({{ historical_tests_count }})
+      </a>
+    </div>
+  </div>
+
+  {% if view_filter == 'current' %}
+    {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Active')|list %}
+  {% elif view_filter == 'upcoming' %}
+    {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Upcoming')|list %}
+  {% elif view_filter == 'historical' %}
+    {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Closed')|list %}
+  {% else %}
+    {% set displayed_tests = tests %}
+  {% endif %}
+
+  <!-- Tests Grid -->
+  {% if displayed_tests %}
+  <div class="row g-4">
+    {% for t in displayed_tests %}
+    <div class="col-lg-6">
+      <div class="test-card {% if t.window_state == 'Active' %}is-active-pulse{% endif %} h-100 d-flex flex-column justify-content-between">
+        <div>
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+            <div>
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                {% if t.window_state == 'Active' %}
+                <span class="status-pill bg-success text-white live-badge-glow">
+                  <i class="fas fa-circle" style="font-size:0.45rem;"></i> LIVE ACTIVE
+                </span>
+                {% elif t.window_state == 'Upcoming' %}
+                <span class="status-pill bg-info-subtle text-info border border-info-subtle">
+                  <i class="fas fa-clock"></i> Upcoming
+                </span>
+                {% else %}
+                <span class="status-pill bg-secondary-subtle text-secondary border border-secondary-subtle">
+                  <i class="fas fa-history"></i> Historical / Ended
+                </span>
+                {% endif %}
+
+                {% if t.proctoring_enabled %}
+                <span class="status-pill bg-primary-subtle text-primary">
+                  <i class="fas fa-video"></i> Proctored ({{ t.max_warnings }} Warn Max)
+                </span>
+                {% endif %}
+
+                {% if t.results_published %}
+                <span class="status-pill bg-success text-white">
+                  <i class="fas fa-check-double"></i> Results Published
+                </span>
+                {% endif %}
+              </div>
+              <h4 class="fw-bold mb-1">{{ t.title }}</h4>
+              <div class="small text-muted">
+                {% if t.subject %}<span class="fw-semibold text-body">{{ t.subject }}</span> • {% endif %}
+                {% if t.class_name %}
+                  <i class="fas fa-chalkboard me-1"></i>{{ t.class_name }}
+                {% else %}
+                  <i class="fas fa-user-check me-1"></i>Selected Students ({{ t.assigned_count }})
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          <div class="test-desc-box mb-3">
+            <div class="small text-muted mb-1">
+              <strong>Description:</strong>
+              {{ (t.description[:150] ~ ('...' if t.description|length > 150 else '')) if t.description else 'No description provided.' }}
+            </div>
+            {% if t.instructions %}
+            <div class="small text-muted mb-2">
+              <strong>Instructions:</strong> {{ t.instructions[:120] }}{% if t.instructions|length > 120 %}...{% endif %}
+            </div>
+            {% endif %}
+            <div class="d-flex flex-wrap gap-2 align-items-center pt-1">
+              {% if t.window_state == 'Active' %}
+              <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=t.id) }}"
+                    onsubmit="return confirm('End this live test now? Any active student attempts will be auto-submitted.');">
+                <input type="hidden" name="action" value="end">
+                <input type="hidden" name="next" value="{{ url_for('tests_hub', view=view_filter) }}">
+                <button type="submit" class="btn btn-sm btn-warning text-dark rounded-pill px-3 fw-semibold">
+                  <i class="fas fa-stop me-1"></i> End Test
+                </button>
+              </form>
+              {% elif t.window_state == 'Upcoming' %}
+              <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=t.id) }}">
+                <input type="hidden" name="action" value="activate">
+                <input type="hidden" name="next" value="{{ url_for('tests_hub', view=view_filter) }}">
+                <button type="submit" class="btn btn-sm btn-success rounded-pill px-3 fw-semibold">
+                  <i class="fas fa-play me-1"></i> Start Test Now
+                </button>
+              </form>
+              {% else %}
+              <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=t.id) }}">
+                <input type="hidden" name="action" value="reactivate">
+                <input type="hidden" name="next" value="{{ url_for('tests_hub', view=view_filter) }}">
+                <button type="submit" class="btn btn-sm btn-outline-success rounded-pill px-3 fw-semibold">
+                  <i class="fas fa-rotate-right me-1"></i> Re-Activate
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="row g-2 mb-3">
+            <div class="col-4">
+              <div class="p-2 rounded-3 bg-body-tertiary border text-center">
+                <div class="fw-bold">{{ t.question_count }}</div>
+                <small class="text-muted" style="font-size:0.72rem;">Questions</small>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="p-2 rounded-3 bg-body-tertiary border text-center">
+                <div class="fw-bold">{{ t.duration_minutes }}m</div>
+                <small class="text-muted" style="font-size:0.72rem;">Duration</small>
+              </div>
+            </div>
+            <div class="col-4">
+              <div class="p-2 rounded-3 bg-body-tertiary border text-center">
+                <div class="fw-bold">{{ t.total_marks }}</div>
+                <small class="text-muted" style="font-size:0.72rem;">Total Marks</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="d-flex flex-wrap gap-3 small text-muted mb-3">
+            <span><i class="far fa-calendar me-1 text-primary"></i>Start: <strong>{{ t.start_display or 'Immediate' }}</strong></span>
+            <span><i class="far fa-calendar-xmark me-1 text-danger"></i>Deadline: <strong>{{ t.deadline_display or 'No deadline' }}</strong></span>
+          </div>
+
+          <div class="d-flex flex-wrap gap-2 small mb-3">
+            <span class="badge bg-light text-dark border">Assigned: {{ t.assigned_count }}</span>
+            <span class="badge bg-primary-subtle text-primary">In Progress: {{ t.in_progress_count }}</span>
+            <span class="badge bg-success-subtle text-success">Submitted: {{ t.submitted_count }}</span>
+            {% if t.pending_eval_count > 0 %}
+            <span class="badge bg-warning-subtle text-warning">Needs Grading: {{ t.pending_eval_count }}</span>
+            {% endif %}
+            {% if t.terminated_count > 0 %}
+            <span class="badge bg-danger-subtle text-danger">Terminated: {{ t.terminated_count }}</span>
+            {% endif %}
+            {% if t.warning_events_count > 0 %}
+            <span class="badge bg-danger text-white">{{ t.warning_events_count }} Violation(s)</span>
+            {% endif %}
+          </div>
+        </div>
+
+        <div class="pt-3 border-top d-flex flex-wrap gap-2 justify-content-between align-items-center">
+          <div class="d-flex flex-wrap gap-2">
+            <a href="{{ url_for('faculty_test_manage', test_id=t.id) }}" class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold">
+              <i class="fas fa-chart-bar me-1"></i> Submissions &amp; Grade
+            </a>
+            <a href="{{ url_for('faculty_test_manage', test_id=t.id, tab='proctoring') }}" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-semibold">
+              <i class="fas fa-eye me-1"></i> Proctoring
+            </a>
+          </div>
+          <div class="d-flex gap-1">
+            <a href="{{ url_for('faculty_test_edit', test_id=t.id) }}" class="btn btn-outline-secondary btn-sm rounded-pill px-2.5" title="Edit Test">
+              <i class="fas fa-pen"></i>
+            </a>
+            <form method="POST" action="{{ url_for('faculty_test_delete', test_id=t.id) }}" onsubmit="return confirm('Delete this test and all student submissions?');">
+              <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill px-2.5" title="Delete Test">
+                <i class="fas fa-trash"></i>
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="card border-0 shadow-sm rounded-4 p-5 text-center">
+    <div class="mb-3 text-primary" style="font-size:3rem;">
+      <i class="fas fa-file-signature"></i>
+    </div>
+    <h4 class="fw-bold">{% if view_filter == 'all' %}No Tests Created Yet{% else %}No {{ view_filter|capitalize }} Tests Found{% endif %}</h4>
+    <p class="text-muted mx-auto" style="max-width:480px;">
+      {% if view_filter == 'all' %}
+      Build your first MCQ, Q&amp;A, or Coding assessment with camera verification, full-screen monitoring, and automatic 5-warning termination.
+      {% else %}
+      No tests currently match this category. Switch tabs above or create a new test.
+      {% endif %}
+    </p>
+    <div class="d-flex justify-content-center gap-2">
+      {% if view_filter != 'all' %}
+      <a href="{{ url_for('tests_hub', view='all') }}" class="btn btn-outline-primary rounded-pill px-4 fw-semibold">
+        View All Tests
+      </a>
+      {% endif %}
+      <a href="{{ url_for('faculty_test_create') }}" class="btn btn-primary rounded-pill px-4 fw-semibold">
+        <i class="fas fa-plus-circle me-1"></i> Create New Test
+      </a>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

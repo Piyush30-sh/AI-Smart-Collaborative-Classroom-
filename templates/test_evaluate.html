@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}Evaluate Submission — {{ attempt.student_name }}{% endblock %}
+
+{% block extra_css %}
+<style>
+  .eval-card {
+    background: var(--bs-card-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 16px;
+    padding: 1.4rem;
+    margin-bottom: 1.25rem;
+  }
+  .code-preview {
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 12px;
+    padding: 1rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.85rem;
+    overflow-x: auto;
+    white-space: pre-wrap;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 1020px;">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <a href="{{ url_for('faculty_test_manage', test_id=test.id) }}" class="text-decoration-none small fw-semibold text-primary">
+        <i class="fas fa-arrow-left me-1"></i> Back to {{ test.title }}
+      </a>
+      <h1 class="h3 fw-bold mt-1 mb-0">Evaluate Submission: {{ attempt.student_name }}</h1>
+      <p class="small text-muted mb-0">
+        {{ attempt.student_email }} • Status: <strong>{{ attempt.status }}</strong> •
+        Warnings: <strong>{{ attempt.warning_count }}/{{ attempt.max_warnings }}</strong>
+      </p>
+    </div>
+    <div class="text-end">
+      <div class="small text-muted">Current Score</div>
+      <div class="h3 fw-bold text-primary mb-0">{{ attempt.total_score }} / {{ attempt.max_marks }}</div>
+    </div>
+  </div>
+
+  {% if attempt.status == STATUS_TERMINATED %}
+  <div class="alert alert-danger rounded-4 border-0 shadow-sm mb-4">
+    <i class="fas fa-triangle-exclamation me-2"></i>
+    <strong>Terminated – Maximum Warnings Reached:</strong> {{ attempt.termination_reason }}
+  </div>
+  {% endif %}
+
+  {% if violations %}
+  <div class="eval-card border-danger-subtle">
+    <h5 class="fw-bold text-danger mb-3"><i class="fas fa-shield-exclamation me-2"></i>Proctoring Violation Log ({{ violations|length }})</h5>
+    <div class="table-responsive">
+      <table class="table table-sm small mb-0">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Type</th>
+            <th>Warning</th>
+            <th>Message</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in violations %}
+          <tr>
+            <td class="text-muted">{{ v.created_at }}</td>
+            <td><code>{{ v.violation_type }}</code></td>
+            <td>{% if v.counted_as_warning %}{{ v.warning_number }}/{{ attempt.max_warnings }}{% else %}Info{% endif %}</td>
+            <td>{{ v.message }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <form method="POST">
+    {% for item in qa_items %}
+    {% set q = item.question %}
+    {% set ans = item.answer %}
+    <div class="eval-card">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="badge bg-primary rounded-pill px-3">Q{{ loop.index }} • {{ q.question_type|upper }}</span>
+        <span class="fw-bold small">Max Marks: {{ q.marks }}</span>
+      </div>
+      <h5 class="fw-bold mb-3">{{ q.question_text }}</h5>
+
+      {% if q.question_type == 'mcq' %}
+        <div class="mb-3 small">
+          <div><strong>Student Selected:</strong> {{ ans.selected_options|join(', ') if ans.selected_options else 'No answer' }}</div>
+          <div class="text-success"><strong>Correct Answer(s):</strong> {{ q.correct_answers|join(', ') }}</div>
+        </div>
+      {% elif q.question_type == 'qa' %}
+        <div class="p-3 rounded-3 bg-body-tertiary border mb-2">
+          <div class="small text-muted fw-semibold mb-1">Student Descriptive Answer:</div>
+          <div style="white-space: pre-wrap;">{{ ans.answer_text or '(No answer provided)' }}</div>
+        </div>
+        {% if q.qa_expected_answer %}
+        <div class="small text-muted mb-3"><strong>Faculty Rubric:</strong> {{ q.qa_expected_answer }}</div>
+        {% endif %}
+      {% elif q.question_type == 'coding' %}
+        <div class="small text-muted mb-2">Language: <strong>{{ (ans.code_language or 'python')|upper }}</strong></div>
+        <pre class="code-preview mb-3">{{ ans.code_submission or '// No code submitted' }}</pre>
+        {% if ans.code_output and ans.code_output.message %}
+        <div class="alert {% if ans.code_output.auto_evaluated and ans.code_output.passed_cases == ans.code_output.total_cases %}alert-success{% else %}alert-secondary{% endif %} small py-2 mb-3">
+          <strong>Auto-Runner:</strong> {{ ans.code_output.message }}
+        </div>
+        {% endif %}
+      {% endif %}
+
+      <div class="row g-3 pt-2 border-top align-items-end">
+        <div class="col-md-3">
+          <label class="form-label small fw-semibold">Marks Awarded (0 – {{ q.marks }})</label>
+          <input type="number" step="0.5" min="0" max="{{ q.marks }}" class="form-control"
+                 name="marks_{{ q.id }}"
+                 value="{{ ans.marks_awarded if ans.marks_awarded is not none else '' }}"
+                 placeholder="Enter marks">
+        </div>
+        <div class="col-md-9">
+          <label class="form-label small fw-semibold">Question Feedback / Comment</label>
+          <input type="text" class="form-control" name="comment_{{ q.id }}"
+                 value="{{ ans.evaluator_comment or '' }}"
+                 placeholder="Optional comment for this question...">
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+
+    <div class="eval-card">
+      <h5 class="fw-bold mb-3"><i class="fas fa-comment-dots text-primary me-2"></i>Overall Faculty Feedback</h5>
+      <textarea class="form-control mb-3" name="faculty_feedback" rows="3" placeholder="Overall performance feedback for the student...">{{ attempt.faculty_feedback or '' }}</textarea>
+      <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" id="publishNow" name="publish_now" value="1"
+               {% if attempt.results_published %}checked{% endif %}>
+        <label class="form-check-label fw-semibold" for="publishNow">Publish marks &amp; feedback to student immediately</label>
+      </div>
+      <div class="d-flex justify-content-end gap-2">
+        <a href="{{ url_for('faculty_test_manage', test_id=test.id) }}" class="btn btn-outline-secondary rounded-pill px-4">Cancel</a>
+        <button type="submit" class="btn btn-success btn-lg rounded-pill px-5 fw-bold">
+          <i class="fas fa-check-circle me-1"></i> Save Evaluation
+        </button>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}

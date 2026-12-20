@@ -271,9 +271,17 @@
   <!-- ── Welcome Header ────────────────────────────────────────────── -->
   <div class="faculty-header d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
     <div>
-      <span class="badge bg-light text-dark fw-bold mb-2 px-3 py-1 rounded-pill">
-        <i class="fas fa-chalkboard-teacher me-1 text-primary"></i> Faculty Portal
-      </span>
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <span class="badge bg-light text-dark fw-bold px-3 py-1 rounded-pill">
+          <i class="fas fa-chalkboard-teacher me-1 text-primary"></i> Faculty Portal
+        </span>
+        <span class="badge bg-warning text-dark fw-bold px-3 py-1 rounded-pill">
+          <i class="fas fa-fire me-1 text-danger"></i> {{ faculty_streak|default(0) }} Day Streak
+        </span>
+        <span class="badge bg-white bg-opacity-25 text-white fw-bold px-3 py-1 rounded-pill">
+          <i class="fas fa-clock me-1"></i> {{ faculty_today_hours|default(0) }}h Today
+        </span>
+      </div>
       <h1 class="h2 mb-1">Welcome, Professor {{ session.get('user_name', 'Faculty') }}!</h1>
       <p class="mb-0 text-white-50">Manage your smart classrooms, track student progress, and distribute AI learning
         tasks.</p>
@@ -281,6 +289,9 @@
     <div class="d-flex flex-wrap gap-2">
       <a href="{{ url_for('classrooms') }}" class="btn btn-light text-primary quick-action-btn shadow-sm">
         <i class="fas fa-plus-circle"></i> Create Classroom
+      </a>
+      <a href="{{ url_for('tests_hub') }}" class="btn btn-warning text-dark quick-action-btn shadow-sm">
+        <i class="fas fa-file-signature"></i> Tests &amp; Proctoring
       </a>
       <a href="{{ url_for('quiz') }}" class="btn btn-outline-light quick-action-btn">
         <i class="fas fa-robot"></i> AI Quiz Generator
@@ -326,12 +337,13 @@
       <div class="stat-card">
         <div class="d-flex justify-content-between align-items-center">
           <div>
-            <div class="text-muted small fw-semibold text-uppercase">Active Tasks</div>
-            <div class="h2 fw-bold mb-0 mt-1">{{ assignments|length }}</div>
-            <div class="small text-muted mt-1"><i class="fas fa-tasks text-purple me-1"></i> Classroom assignments</div>
+            <div class="text-muted small fw-semibold text-uppercase">Daily Hours</div>
+            <div class="h2 fw-bold mb-0 mt-1">{{ faculty_today_hours|default(0) }}<span style="font-size:1.1rem;">h</span></div>
+            <div class="small text-muted mt-1"><i class="fas fa-fire text-danger me-1"></i> {{ faculty_streak|default(0) }} day streak • {{ assignments|length }} tasks
+            </div>
           </div>
           <div class="stat-icon-badge icon-purple">
-            <i class="fas fa-clipboard-list"></i>
+            <i class="fas fa-clock"></i>
           </div>
         </div>
       </div>
@@ -341,9 +353,9 @@
       <div class="stat-card">
         <div class="d-flex justify-content-between align-items-center">
           <div>
-            <div class="text-muted small fw-semibold text-uppercase">Class Engagement</div>
+            <div class="text-muted small fw-semibold text-uppercase">Productivity</div>
             <div class="h2 fw-bold mb-0 mt-1">{{ engagement_score }}%</div>
-            <div class="small text-warning mt-1"><i class="fas fa-chart-line text-warning me-1"></i> High activity rate
+            <div class="small text-warning mt-1"><i class="fas fa-chart-line text-warning me-1"></i> Classroom &amp; student activity
             </div>
           </div>
           <div class="stat-icon-badge icon-amber">
@@ -439,25 +451,36 @@
 
         <!-- Metric Highlight Pills -->
         <div class="row g-2 mb-2">
-          <div class="col-6">
+          <div class="col-4">
             <div class="analytics-stat-pill">
-              <div class="rounded-3 bg-primary bg-opacity-10 text-primary d-flex align-items-center justify-content-center flex-shrink-0" style="width: 36px; height: 36px; font-size: 0.95rem;">
+              <div class="rounded-3 bg-primary bg-opacity-10 text-primary d-flex align-items-center justify-content-center flex-shrink-0" style="width: 34px; height: 34px; font-size: 0.9rem;">
                 <i class="fas fa-tasks"></i>
               </div>
               <div class="text-truncate">
                 <div class="fw-bold fs-5 lh-1 text-body">{{ analytics.total_assignments if analytics else 0 }}</div>
-                <small class="text-muted" style="font-size: 0.75rem;">Weekly Submissions</small>
+                <small class="text-muted" style="font-size: 0.7rem;">Tasks &amp; Subs</small>
               </div>
             </div>
           </div>
-          <div class="col-6">
+          <div class="col-4">
             <div class="analytics-stat-pill">
-              <div class="rounded-3 bg-info bg-opacity-10 text-info d-flex align-items-center justify-content-center flex-shrink-0" style="width: 36px; height: 36px; font-size: 0.95rem;">
+              <div class="rounded-3 bg-info bg-opacity-10 text-info d-flex align-items-center justify-content-center flex-shrink-0" style="width: 34px; height: 34px; font-size: 0.9rem;">
                 <i class="fas fa-brain"></i>
               </div>
               <div class="text-truncate">
                 <div class="fw-bold fs-5 lh-1 text-body">{{ analytics.total_quizzes if analytics else 0 }}</div>
-                <small class="text-muted" style="font-size: 0.75rem;">Quiz Attempts</small>
+                <small class="text-muted" style="font-size: 0.7rem;">Quizzes</small>
+              </div>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="analytics-stat-pill">
+              <div class="rounded-3 bg-success bg-opacity-10 text-success d-flex align-items-center justify-content-center flex-shrink-0" style="width: 34px; height: 34px; font-size: 0.9rem;">
+                <i class="fas fa-file-signature"></i>
+              </div>
+              <div class="text-truncate">
+                <div class="fw-bold fs-5 lh-1 text-body">{{ analytics.total_tests_resources if analytics else 0 }}</div>
+                <small class="text-muted" style="font-size: 0.7rem;">Tests &amp; Docs</small>
               </div>
             </div>
           </div>
@@ -558,6 +581,17 @@
         <h5 class="mb-3">Faculty Quick Actions</h5>
 
         <div class="d-grid gap-2">
+          <a href="{{ url_for('faculty_test_create') }}"
+            class="btn btn-outline-danger text-start p-3 rounded-3 d-flex align-items-center gap-3">
+            <div class="stat-icon-badge icon-amber" style="width:40px;height:40px;font-size:1.1rem;">
+              <i class="fas fa-shield-halved"></i>
+            </div>
+            <div>
+              <div class="fw-bold">Create Proctored Test</div>
+              <small class="text-muted">{{ faculty_tests_count|default(0) }} tests • {{ faculty_terminated_count|default(0) }} termination alerts</small>
+            </div>
+          </a>
+
           <a href="{{ url_for('quiz') }}"
             class="btn btn-outline-primary text-start p-3 rounded-3 d-flex align-items-center gap-3">
             <div class="stat-icon-badge icon-blue" style="width:40px;height:40px;font-size:1.1rem;">
@@ -621,6 +655,7 @@
       labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
       assignments: [0, 0, 0, 0, 0, 0, 0],
       quizzes: [0, 0, 0, 0, 0, 0, 0],
+      tests_resources: [0, 0, 0, 0, 0, 0, 0],
       display_dates: []
     };
 
@@ -653,15 +688,19 @@
     // Determine scale range from data
     const allVals = [
       ...(chartData.assignments || []),
-      ...(chartData.quizzes || [])
+      ...(chartData.quizzes || []),
+      ...(chartData.tests_resources || [])
     ];
     const maxVal = allVals.length > 0 ? Math.max(0, ...allVals) : 0;
-    let yMax = 30;
-    let yStep = 5;
+    let yMax = 5;
+    let yStep = 1;
     if (maxVal > 25) {
       yMax = Math.ceil(maxVal / 10) * 10 + 10;
       yStep = 10;
-    } else if (maxVal > 0 && maxVal <= 10) {
+    } else if (maxVal > 10) {
+      yMax = 30;
+      yStep = 5;
+    } else if (maxVal > 5) {
       yMax = 10;
       yStep = 2;
     }
@@ -672,24 +711,34 @@
         labels: chartData.labels,
         datasets: [
           {
-            label: "Assignments Completed",
+            label: "Tasks & Submissions",
             data: chartData.assignments || [0, 0, 0, 0, 0, 0, 0],
             backgroundColor: "#2563eb",
             hoverBackgroundColor: "#1d4ed8",
             borderRadius: 6,
-            barPercentage: 0.6,
-            categoryPercentage: 0.6,
-            maxBarThickness: 18,
+            barPercentage: 0.7,
+            categoryPercentage: 0.7,
+            maxBarThickness: 14,
           },
           {
-            label: "Quiz Attempts",
+            label: "Quizzes & Attempts",
             data: chartData.quizzes || [0, 0, 0, 0, 0, 0, 0],
             backgroundColor: "#38bdf8",
             hoverBackgroundColor: "#0284c7",
             borderRadius: 6,
-            barPercentage: 0.6,
-            categoryPercentage: 0.6,
-            maxBarThickness: 18,
+            barPercentage: 0.7,
+            categoryPercentage: 0.7,
+            maxBarThickness: 14,
+          },
+          {
+            label: "Tests & Resources",
+            data: chartData.tests_resources || [0, 0, 0, 0, 0, 0, 0],
+            backgroundColor: "#10b981",
+            hoverBackgroundColor: "#059669",
+            borderRadius: 6,
+            barPercentage: 0.7,
+            categoryPercentage: 0.7,
+            maxBarThickness: 14,
           }
         ]
       },
@@ -732,7 +781,7 @@
               label: function (context) {
                 const label = context.dataset.label || "";
                 const val = context.raw || 0;
-                return ` ${label}: ${val} ${val === 1 ? 'submission' : 'submissions'}`;
+                return ` ${label}: ${val} ${val === 1 ? 'activity' : 'activities'}`;
               }
             }
           }

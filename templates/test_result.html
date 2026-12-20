@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}{{ test.title }} — Test Results{% endblock %}
+
+{% block extra_css %}
+<style>
+  .result-hero {
+    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 60%, #0ea5e9 100%);
+    color: #ffffff;
+    border-radius: 20px;
+    padding: 2rem;
+    margin-bottom: 1.5rem;
+  }
+  .result-card {
+    background: var(--bs-card-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #e2e8f0);
+    border-radius: 16px;
+    padding: 1.35rem;
+    margin-bottom: 1rem;
+  }
+  .code-view-box {
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 12px;
+    padding: 0.9rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.84rem;
+    white-space: pre-wrap;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container py-4" style="max-width: 980px;">
+
+  <div class="result-hero d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+    <div>
+      <a href="{{ url_for('tests_hub') }}" class="text-white text-opacity-75 text-decoration-none small fw-semibold">
+        <i class="fas fa-arrow-left me-1"></i> Back to My Tests
+      </a>
+      <h1 class="h2 fw-bold mt-2 mb-1">{{ test.title }}</h1>
+      <p class="mb-0 text-white text-opacity-75 small">
+        Instructor: {{ test.faculty_name }} • Status: <strong>{{ attempt.status }}</strong>
+      </p>
+    </div>
+    {% if results_published %}
+    <div class="text-md-end">
+      <div class="small text-white-50">Final Score</div>
+      <div class="display-6 fw-bold mb-0">{{ attempt.total_score }} <span class="fs-5">/ {{ attempt.max_marks }}</span></div>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if attempt.status == STATUS_TERMINATED %}
+  <div class="alert alert-danger rounded-4 border-0 shadow-sm mb-4">
+    <h6 class="fw-bold mb-1"><i class="fas fa-ban me-1"></i> Terminated – Maximum Warnings Reached</h6>
+    <p class="mb-0 small">{{ attempt.termination_reason or 'Your test was automatically terminated upon reaching the maximum warning limit.' }}</p>
+  </div>
+  {% endif %}
+
+  <!-- Attempt Summary Cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+      <div class="result-card text-center mb-0">
+        <small class="text-muted text-uppercase fw-semibold">Status</small>
+        <div class="fw-bold mt-1">{{ attempt.status }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="result-card text-center mb-0">
+        <small class="text-muted text-uppercase fw-semibold">Warnings</small>
+        <div class="h4 fw-bold mt-1 mb-0 {% if attempt.warning_count >= attempt.max_warnings %}text-danger{% endif %}">
+          {{ attempt.warning_count }} / {{ attempt.max_warnings }}
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="result-card text-center mb-0">
+        <small class="text-muted text-uppercase fw-semibold">Started</small>
+        <div class="small fw-semibold mt-1">{{ attempt.started_at or '—' }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="result-card text-center mb-0">
+        <small class="text-muted text-uppercase fw-semibold">Ended</small>
+        <div class="small fw-semibold mt-1">{{ attempt.ended_at or '—' }}</div>
+      </div>
+    </div>
+  </div>
+
+  {% if results_published %}
+    {% if attempt.faculty_feedback %}
+    <div class="result-card border-primary-subtle">
+      <h5 class="fw-bold text-primary mb-2"><i class="fas fa-comment-dots me-2"></i>Faculty Feedback</h5>
+      <p class="mb-0">{{ attempt.faculty_feedback }}</p>
+    </div>
+    {% endif %}
+
+    <h4 class="fw-bold mb-3">Question-by-Question Review</h4>
+    {% for item in review_items %}
+    {% set q = item.question %}
+    {% set ans = item.answer %}
+    <div class="result-card">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="badge bg-primary rounded-pill px-3">Q{{ loop.index }} • {{ q.question_type|upper }}</span>
+        <span class="fw-bold text-primary">
+          Score: {{ ans.marks_awarded if ans and ans.marks_awarded is not none else 0 }} / {{ q.marks }}
+        </span>
+      </div>
+      <h6 class="fw-bold mb-3">{{ q.question_text }}</h6>
+
+      {% if q.question_type == 'mcq' %}
+        <div class="small mb-1">
+          <strong>Your Answer:</strong>
+          <span>{{ ans.selected_options|join(', ') if ans and ans.selected_options else 'No answer selected' }}</span>
+        </div>
+        <div class="small text-success fw-semibold">
+          <strong>Correct Answer(s):</strong> {{ q.correct_answers|join(', ') }}
+        </div>
+      {% elif q.question_type == 'qa' %}
+        <div class="p-3 rounded-3 bg-body-tertiary border small">
+          <div class="text-muted fw-semibold mb-1">Your Answer:</div>
+          <div style="white-space: pre-wrap;">{{ ans.answer_text if ans and ans.answer_text else '(No answer provided)' }}</div>
+        </div>
+      {% elif q.question_type == 'coding' %}
+        <div class="small text-muted mb-1">Language: {{ (ans.code_language or 'python')|upper if ans else 'PYTHON' }}</div>
+        <pre class="code-view-box mb-2">{{ ans.code_submission if ans and ans.code_submission else '// No code submitted' }}</pre>
+        {% if ans and ans.code_output and ans.code_output.message %}
+        <div class="small text-muted">{{ ans.code_output.message }}</div>
+        {% endif %}
+      {% endif %}
+
+      {% if ans and ans.evaluator_comment %}
+      <div class="alert alert-info py-2 px-3 small mt-2 mb-0">
+        <strong>Instructor Note:</strong> {{ ans.evaluator_comment }}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="result-card text-center py-5">
+      <i class="fas fa-hourglass-half fs-1 text-primary mb-3"></i>
+      <h4 class="fw-bold">Submission Recorded — Results Pending</h4>
+      <p class="text-muted mx-auto mb-0" style="max-width: 520px;">
+        Your answers have been saved securely. Detailed marks, answer review, and faculty feedback will appear here once your instructor publishes the results.
+      </p>
+    </div>
+  {% endif %}
+
+  {% if violations %}
+  <div class="result-card mt-4">
+    <h5 class="fw-bold mb-3"><i class="fas fa-shield-exclamation text-warning me-2"></i>Proctoring Event History</h5>
+    <div class="table-responsive">
+      <table class="table table-sm small mb-0">
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Event Type</th>
+            <th>Warning</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in violations %}
+          <tr>
+            <td class="text-muted">{{ v.created_at }}</td>
+            <td><code>{{ v.violation_type }}</code></td>
+            <td>{% if v.counted_as_warning %}{{ v.warning_number }}/{{ attempt.max_warnings }}{% else %}Info{% endif %}</td>
+            <td>{{ v.message }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
