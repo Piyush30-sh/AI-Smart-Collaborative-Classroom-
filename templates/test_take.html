@@ -2,6 +2,10 @@
 {% block title %}{{ test.title }} — Proctored Exam{% endblock %}
 
 {% block extra_css %}
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/material-darker.min.css">
 <style>
   /* Exam-mode visual isolation */
   body.exam-locked-mode #mainNav {
@@ -118,15 +122,15 @@
   }
 
   .code-editor-box {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 0.88rem;
-    line-height: 1.5;
+    font-family: 'Fira Code', 'JetBrains Mono', Consolas, monospace;
+    font-size: 0.9rem;
+    line-height: 1.55;
     background: #0f172a;
     color: #f8fafc;
     border: 1px solid #334155;
     border-radius: 12px;
     padding: 1rem;
-    min-height: 280px;
+    min-height: 320px;
     resize: vertical;
   }
   .code-editor-box:focus {
@@ -134,6 +138,22 @@
     color: #f8fafc;
     border-color: #38bdf8;
     box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.25);
+  }
+  .CodeMirror {
+    font-family: 'Fira Code', Consolas, 'Courier New', monospace !important;
+    font-size: 14px !important;
+    line-height: 1.55 !important;
+    height: 340px !important;
+    border-radius: 12px;
+    border: 1px solid #334155;
+  }
+  .exam-paused-blur {
+    filter: blur(12px);
+    pointer-events: none;
+    user-select: none;
+  }
+  .face-alert-card {
+    border: 2px solid #ef4444;
   }
 
   .blocking-overlay {
@@ -201,14 +221,14 @@
 
         <div class="col-md-6 text-center">
           {% if test.require_camera %}
-          <h6 class="fw-bold mb-2"><i class="fas fa-video text-primary me-1"></i> Camera Access Required</h6>
-          <p class="small text-muted mb-3">Please allow camera access in your browser before starting this proctored exam.</p>
+          <h6 class="fw-bold mb-2"><i class="fas fa-video text-primary me-1"></i> Camera &amp; Face Detection Required</h6>
+          <p class="small text-muted mb-3">Allow camera access and keep your face clearly visible in the frame to unlock this exam.</p>
           <video id="setupCameraPreview" class="cam-preview-setup mx-auto mb-3" autoplay muted playsinline></video>
           <div id="setupCameraStatus" class="small fw-semibold text-warning mb-3">
             <i class="fas fa-circle-exclamation me-1"></i> Camera permission not yet granted.
           </div>
           <button type="button" class="btn btn-outline-primary rounded-pill px-4 fw-semibold" id="grantCameraBtn" onclick="requestCameraAccess()">
-            <i class="fas fa-camera me-1"></i> Enable Camera &amp; Verify
+            <i class="fas fa-camera me-1"></i> Enable Camera &amp; Verify Face
           </button>
           {% else %}
           <div class="p-4 rounded-4 bg-body-tertiary border">
@@ -229,7 +249,7 @@
 
       <div class="d-flex justify-content-between align-items-center">
         <a href="{{ url_for('tests_hub') }}" class="btn btn-outline-secondary rounded-pill px-4">Back to Tests</a>
-        <button type="button" class="btn btn-success btn-lg rounded-pill px-5 fw-bold shadow" id="beginExamBtn" onclick="startProctoredExam()">
+        <button type="button" class="btn btn-success btn-lg rounded-pill px-5 fw-bold shadow" id="beginExamBtn" onclick="startProctoredExam()" {% if test.require_camera %}disabled{% endif %}>
           <i class="fas fa-expand me-2"></i> {% if attempt.status == STATUS_ACTIVE %}Re-enter Full-Screen &amp; Resume{% else %}Enter Full-Screen &amp; Start Exam{% endif %}
         </button>
       </div>
@@ -262,7 +282,7 @@
       <!-- Camera Indicator -->
       {% if test.require_camera %}
       <span class="proctor-pill bg-success bg-opacity-25 text-white" id="cameraActivePill">
-        <i class="fas fa-video"></i> <span id="cameraPillText">Camera Active</span>
+        <i class="fas fa-face-viewfinder"></i> <span id="cameraPillText">Face Detected - Monitoring Active</span>
       </span>
       <video id="examCameraPreview" class="cam-preview-mini" autoplay muted playsinline></video>
       {% endif %}
@@ -382,6 +402,27 @@
   </div>
 </div>
 
+<!-- ══ FACE NOT DETECTED AUTO-PAUSE OVERLAY ══ -->
+<div id="faceNotDetectedOverlay" class="blocking-overlay d-none">
+  <div class="blocking-card face-alert-card text-center">
+    <div class="d-inline-flex p-3 rounded-circle bg-danger bg-opacity-10 text-danger mb-3">
+      <i class="fas fa-user-slash fs-1"></i>
+    </div>
+    <h3 class="fw-bold text-danger mb-2">Test Paused — Face Not Detected</h3>
+    <div class="alert alert-danger fw-semibold small py-2 mb-3">
+      Face not detected! Please return to the camera frame to resume the test.
+    </div>
+    <p class="small text-danger fw-semibold mb-2 d-none" id="faceOverlayWarningText"></p>
+    <p class="small text-muted mb-3">
+      Your timer is paused and questions are locked. Look directly into your webcam to automatically resume.
+    </p>
+    <div class="d-inline-flex align-items-center gap-2 text-primary small fw-semibold">
+      <span class="spinner-border spinner-border-sm"></span>
+      <span>Scanning camera frame for your face...</span>
+    </div>
+  </div>
+</div>
+
 <!-- ══ TERMINATED OVERLAY (5/5 WARNINGS) ══ -->
 <div id="terminatedOverlay" class="blocking-overlay d-none">
   <div class="blocking-card text-center">
@@ -428,12 +469,21 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
 <script>
   const TEST_ID = Number("{{ test.id }}");
   const PROCTORING_ENABLED = "{{ 'true' if test.proctoring_enabled else 'false' }}" === "true";
   const REQUIRE_CAMERA = "{{ 'true' if test.require_camera else 'false' }}" === "true";
   const REQUIRE_FULLSCREEN = "{{ 'true' if test.require_fullscreen else 'false' }}" === "true";
   const MAX_WARNINGS = Number("{{ test.max_warnings|default(5) }}");
+  const FACE_MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/model/";
+  const NO_FACE_PAUSE_MS = 2500;
 
   let questions = [];
   let answersState = {};
@@ -451,12 +501,20 @@
   let examEnded = false;
   let cameraStream = null;
   let cameraGranted = false;
+  let faceModelLoaded = false;
+  let faceVerified = false;
+  let isFacePaused = false;
+  let noFaceSinceTs = null;
+  let isFaceCheckRunning = false;
   let isFocusLost = false;
   let lastViolationClientTs = 0;
   let autosaveTimer = null;
   let countdownInterval = null;
   let heartbeatInterval = null;
   let cameraWatchInterval = null;
+  let setupFaceInterval = null;
+  let faceMonitorInterval = null;
+  let activeCodeMirror = null;
 
   function escapeHtml(str) {
     return String(str ?? "")
@@ -483,9 +541,69 @@
     return false;
   }
 
-  // ── Camera Access & Live Monitoring ───────────────────────────────────────
+  // ── Face Detection Model & Camera Proctoring ──────────────────────────────
+  async function ensureFaceModelLoaded() {
+    if (faceModelLoaded) return true;
+    if (typeof faceapi === "undefined" || !faceapi.nets || !faceapi.nets.tinyFaceDetector) {
+      return false;
+    }
+    await faceapi.nets.tinyFaceDetector.loadFromUri(FACE_MODEL_URL);
+    faceModelLoaded = true;
+    return true;
+  }
+
+  function getTinyFaceOptions() {
+    return new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 });
+  }
+
+  async function detectFacesInVideo(videoEl) {
+    if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0 || !faceModelLoaded) {
+      return null;
+    }
+    return await faceapi.detectAllFaces(videoEl, getTinyFaceOptions());
+  }
+
+  function startSetupFaceVerificationLoop() {
+    clearInterval(setupFaceInterval);
+    const statusEl = document.getElementById("setupCameraStatus");
+    const beginBtn = document.getElementById("beginExamBtn");
+    const setupVideo = document.getElementById("setupCameraPreview");
+
+    setupFaceInterval = setInterval(async () => {
+      if (examActive || examEnded || !cameraGranted) return;
+      try {
+        const detections = await detectFacesInVideo(setupVideo);
+        if (detections === null) return;
+        if (detections.length >= 1) {
+          faceVerified = true;
+          if (beginBtn) beginBtn.disabled = false;
+          if (statusEl) {
+            statusEl.className = "small fw-semibold text-success mb-3";
+            statusEl.innerHTML = `<i class="fas fa-circle-check me-1"></i> Face Detected (${detections.length}) — Ready to start exam.`;
+          }
+          if (setupVideo) setupVideo.style.borderColor = "#22c55e";
+        } else {
+          faceVerified = false;
+          if (beginBtn) beginBtn.disabled = true;
+          if (statusEl) {
+            statusEl.className = "small fw-semibold text-danger mb-3";
+            statusEl.innerHTML = '<i class="fas fa-user-slash me-1"></i> No face detected! Look directly into the camera to unlock the exam.';
+          }
+          if (setupVideo) setupVideo.style.borderColor = "#ef4444";
+        }
+      } catch (err) {
+        // ignore transient frame error
+      }
+    }, 600);
+  }
+
   async function requestCameraAccess() {
     const statusEl = document.getElementById("setupCameraStatus");
+    const beginBtn = document.getElementById("beginExamBtn");
+    const grantBtn = document.getElementById("grantCameraBtn");
+    if (beginBtn && REQUIRE_CAMERA) beginBtn.disabled = true;
+    faceVerified = false;
+
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       if (statusEl) {
         statusEl.className = "small fw-semibold text-danger mb-3";
@@ -496,13 +614,25 @@
     }
 
     try {
-      cameraStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(t => t.stop());
+      }
+      cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
       cameraGranted = true;
 
       const setupVideo = document.getElementById("setupCameraPreview");
-      if (setupVideo) setupVideo.srcObject = cameraStream;
+      if (setupVideo) {
+        setupVideo.srcObject = cameraStream;
+        await setupVideo.play().catch(() => {});
+      }
       const examVideo = document.getElementById("examCameraPreview");
-      if (examVideo) examVideo.srcObject = cameraStream;
+      if (examVideo) {
+        examVideo.srcObject = cameraStream;
+        await examVideo.play().catch(() => {});
+      }
 
       const videoTrack = cameraStream.getVideoTracks()[0];
       if (videoTrack) {
@@ -510,34 +640,55 @@
       }
 
       if (statusEl) {
-        statusEl.className = "small fw-semibold text-success mb-3";
-        statusEl.innerHTML = '<i class="fas fa-circle-check me-1"></i> Camera verified and live preview active (not recorded).';
+        statusEl.className = "small fw-semibold text-primary mb-3";
+        statusEl.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Loading face detection model &amp; verifying face...';
       }
-      updateCameraBadge(true);
+      if (grantBtn) grantBtn.disabled = true;
+
+      const modelReady = await ensureFaceModelLoaded();
+      if (grantBtn) grantBtn.disabled = false;
+
+      if (!modelReady) {
+        if (statusEl) {
+          statusEl.className = "small fw-semibold text-danger mb-3";
+          statusEl.innerHTML = '<i class="fas fa-circle-xmark me-1"></i> Failed to load face detection model. Check internet access and retry.';
+        }
+        return false;
+      }
+
+      updateCameraBadge(true, "Face Detected - Monitoring Active");
       await syncCameraStatus("granted", true);
+      if (!examActive) {
+        startSetupFaceVerificationLoop();
+      }
       return true;
     } catch (err) {
       cameraGranted = false;
+      faceVerified = false;
+      if (beginBtn && REQUIRE_CAMERA) beginBtn.disabled = true;
+      if (grantBtn) grantBtn.disabled = false;
       if (statusEl) {
         statusEl.className = "small fw-semibold text-danger mb-3";
-        statusEl.innerHTML = `<i class="fas fa-circle-xmark me-1"></i> Camera permission denied or unavailable. Please allow camera access to start.`;
+        statusEl.innerHTML = '<i class="fas fa-circle-xmark me-1"></i> Camera permission denied or unavailable. Please allow camera access to start.';
       }
-      updateCameraBadge(false);
+      updateCameraBadge(false, "Camera Disconnected");
       await syncCameraStatus("denied", false);
       return false;
     }
   }
 
-  function updateCameraBadge(isConnected) {
+  function updateCameraBadge(isOk, labelText = "Face Detected - Monitoring Active") {
     const pill = document.getElementById("cameraActivePill");
     const txt = document.getElementById("cameraPillText");
+    const preview = document.getElementById("examCameraPreview");
     if (!pill || !txt) return;
-    if (isConnected) {
+    txt.textContent = labelText;
+    if (isOk) {
       pill.className = "proctor-pill bg-success bg-opacity-25 text-white";
-      txt.textContent = "Camera Active";
+      if (preview) preview.style.borderColor = "#22c55e";
     } else {
       pill.className = "proctor-pill bg-danger text-white";
-      txt.textContent = "Camera Disconnected";
+      if (preview) preview.style.borderColor = "#ef4444";
     }
   }
 
@@ -553,7 +704,7 @@
 
   async function handleCameraDisconnected(reason) {
     if (!examActive || examEnded || !REQUIRE_CAMERA) return;
-    updateCameraBadge(false);
+    updateCameraBadge(false, "Camera Disconnected");
     document.getElementById("cameraOverlay").classList.remove("d-none");
     await reportProctorEvent("camera_disconnected", "Camera access was interrupted or disconnected.", reason, true);
   }
@@ -562,10 +713,69 @@
     const ok = await requestCameraAccess();
     if (ok) {
       document.getElementById("cameraOverlay").classList.add("d-none");
+      noFaceSinceTs = null;
       if (REQUIRE_FULLSCREEN && !document.fullscreenElement) {
         await tryEnterFullscreen();
       }
     }
+  }
+
+  function setFacePauseState(paused) {
+    isFacePaused = paused;
+    const examShell = document.getElementById("activeExamView");
+    const faceOverlay = document.getElementById("faceNotDetectedOverlay");
+    if (examShell) examShell.classList.toggle("exam-paused-blur", paused);
+    if (faceOverlay) faceOverlay.classList.toggle("d-none", !paused);
+  }
+
+  function startFaceMonitoringLoop() {
+    clearInterval(faceMonitorInterval);
+    if (!REQUIRE_CAMERA) return;
+
+    const examVideo = document.getElementById("examCameraPreview");
+    faceMonitorInterval = setInterval(async () => {
+      if (!examActive || examEnded || isFaceCheckRunning) return;
+      if (!document.getElementById("cameraOverlay").classList.contains("d-none")) return;
+
+      isFaceCheckRunning = true;
+      try {
+        const detections = await detectFacesInVideo(examVideo);
+        if (detections === null) return;
+
+        if (detections.length >= 1) {
+          noFaceSinceTs = null;
+          updateCameraBadge(true, "Face Detected - Monitoring Active");
+          if (isFacePaused) {
+            setFacePauseState(false);
+            appendMiniLog("Face detected again — exam & timer resumed.", false);
+            sendHeartbeatNow();
+          }
+        } else {
+          if (noFaceSinceTs === null) {
+            noFaceSinceTs = Date.now();
+          }
+          const elapsedNoFace = Date.now() - noFaceSinceTs;
+          if (elapsedNoFace >= NO_FACE_PAUSE_MS) {
+            updateCameraBadge(false, "No Face Detected!");
+            if (!isFacePaused) {
+              setFacePauseState(true);
+              await reportProctorEvent(
+                "face_not_detected",
+                "Face not detected! Please return to the camera frame to resume the test.",
+                `No face visible for ${Math.round(elapsedNoFace / 1000)}s`,
+                true
+              );
+            }
+          } else {
+            updateCameraBadge(false, "Searching for face...");
+          }
+        }
+      } catch (e) {
+        // ignore transient detection error
+      } finally {
+        isFaceCheckRunning = false;
+      }
+    }, 700);
   }
 
   // ── Full-Screen Helpers ───────────────────────────────────────────────────
@@ -608,13 +818,12 @@
       alert("Please acknowledge the proctoring & privacy consent checkbox before starting.");
       return;
     }
-    if (REQUIRE_CAMERA && !cameraGranted) {
-      const ok = await requestCameraAccess();
-      if (!ok) {
-        alert("Camera access is required before starting this proctored test.");
-        return;
-      }
+    if (REQUIRE_CAMERA && (!cameraGranted || !faceVerified)) {
+      alert("Camera permission and live face detection verification are required before starting this proctored exam.");
+      return;
     }
+
+    clearInterval(setupFaceInterval);
 
     let fsOk = false;
     if (REQUIRE_FULLSCREEN) {
@@ -654,10 +863,17 @@
     document.getElementById("preExamSetupView").classList.add("d-none");
     document.getElementById("activeExamView").classList.remove("d-none");
 
+    const examVideo = document.getElementById("examCameraPreview");
+    if (examVideo && cameraStream) {
+      examVideo.srcObject = cameraStream;
+      examVideo.play().catch(() => {});
+    }
+
     updateWarningPill();
     renderNavigator();
     renderCurrentQuestion();
     startTimersAndMonitoring();
+    startFaceMonitoringLoop();
   }
 
   // ── Question Rendering & Auto-save ────────────────────────────────────────
@@ -794,19 +1010,118 @@
       `;
 
       const editor = document.getElementById("codeEditorArea");
-      if (editor) {
-        editor.addEventListener("keydown", function (e) {
-          if (e.key === "Tab") {
-            e.preventDefault();
-            const start = this.selectionStart;
-            const end = this.selectionEnd;
-            this.value = this.value.substring(0, start) + "    " + this.value.substring(end);
-            this.selectionStart = this.selectionEnd = start + 4;
-            onCodeInput(q.id, this.value);
-          }
-        });
-      }
+      initSmartCodeEditor(editor, q, activeLang);
     }
+  }
+
+  function getCodeMirrorMode(lang) {
+    const l = String(lang || "python").toLowerCase();
+    if (l === "python" || l === "py") return "python";
+    if (l === "javascript" || l === "js") return "javascript";
+    if (l === "cpp" || l === "c++") return "text/x-c++src";
+    if (l === "java") return "text/x-java";
+    return "python";
+  }
+
+  function computeNextLineIndent(lineText, chPos) {
+    const beforeCursor = lineText.slice(0, chPos);
+    const leadingMatch = lineText.match(/^[ \t]*/);
+    let indent = leadingMatch ? leadingMatch[0] : "";
+    const trimmed = beforeCursor.replace(/\s+$/, "");
+    if (trimmed.endsWith(":") || trimmed.endsWith("{")) {
+      indent += "    ";
+    }
+    return indent;
+  }
+
+  function initSmartCodeEditor(textareaEl, questionObj, activeLang) {
+    activeCodeMirror = null;
+    if (!textareaEl) return;
+
+    if (typeof CodeMirror !== "undefined") {
+      activeCodeMirror = CodeMirror.fromTextArea(textareaEl, {
+        mode: getCodeMirrorMode(activeLang),
+        theme: "material-darker",
+        lineNumbers: true,
+        indentUnit: 4,
+        tabSize: 4,
+        indentWithTabs: false,
+        matchBrackets: true,
+        autoCloseBrackets: true,
+        smartIndent: false,
+        extraKeys: {
+          "Enter": function (cm) {
+            const cur = cm.getCursor();
+            const line = cm.getLine(cur.line) || "";
+            const nextIndent = computeNextLineIndent(line, cur.ch);
+            cm.replaceSelection("\n" + nextIndent, "end");
+          },
+          "Tab": function (cm) {
+            if (cm.somethingSelected()) {
+              cm.indentSelection("add");
+            } else {
+              cm.replaceSelection("    ", "end");
+            }
+          },
+          "Shift-Tab": function (cm) {
+            if (cm.somethingSelected()) {
+              cm.indentSelection("subtract");
+            } else {
+              const cur = cm.getCursor();
+              const line = cm.getLine(cur.line) || "";
+              const removeMatch = line.match(/^( {1,4}|\t)/);
+              if (removeMatch) {
+                cm.replaceRange("", { line: cur.line, ch: 0 }, { line: cur.line, ch: removeMatch[0].length });
+              }
+            }
+          }
+        }
+      });
+
+      activeCodeMirror.on("change", () => {
+        const val = activeCodeMirror.getValue();
+        textareaEl.value = val;
+        onCodeInput(questionObj.id, val);
+      });
+      setTimeout(() => activeCodeMirror && activeCodeMirror.refresh(), 50);
+      return;
+    }
+
+    // Fallback smart <textarea> keydown handler if CodeMirror CDN is unreachable
+    textareaEl.addEventListener("keydown", function (e) {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const start = this.selectionStart;
+        const end = this.selectionEnd;
+        if (e.shiftKey) {
+          const lineStart = this.value.lastIndexOf("\n", start - 1) + 1;
+          const lineSlice = this.value.slice(lineStart);
+          const m = lineSlice.match(/^( {1,4}|\t)/);
+          if (m) {
+            this.value = this.value.slice(0, lineStart) + lineSlice.slice(m[0].length);
+            const shift = m[0].length;
+            this.selectionStart = Math.max(lineStart, start - shift);
+            this.selectionEnd = Math.max(lineStart, end - shift);
+            onCodeInput(questionObj.id, this.value);
+          }
+        } else {
+          this.value = this.value.substring(0, start) + "    " + this.value.substring(end);
+          this.selectionStart = this.selectionEnd = start + 4;
+          onCodeInput(questionObj.id, this.value);
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const start = this.selectionStart;
+        const end = this.selectionEnd;
+        const lineStart = this.value.lastIndexOf("\n", start - 1) + 1;
+        const currentLine = this.value.slice(lineStart, start);
+        const nextIndent = computeNextLineIndent(currentLine, currentLine.length);
+        const insertStr = "\n" + nextIndent;
+        this.value = this.value.slice(0, start) + insertStr + this.value.slice(end);
+        this.selectionStart = this.selectionEnd = start + insertStr.length;
+        onCodeInput(questionObj.id, this.value);
+      }
+    });
   }
 
   function onMcqChange(qid, isMultiple) {
@@ -839,6 +1154,14 @@
   function onCodeLangChange(qid, lang) {
     const ans = getAnswerObj(qid);
     ans.code_language = lang;
+    if (activeCodeMirror) {
+      activeCodeMirror.setOption("mode", getCodeMirrorMode(lang));
+      const q = questions[currentQIndex];
+      const starter = q && q.coding_problem && q.coding_problem.starter_code ? q.coding_problem.starter_code[lang] : "";
+      if (starter && !(ans.code_submission || "").trim()) {
+        activeCodeMirror.setValue(starter);
+      }
+    }
     scheduleAutosave(qid);
   }
 
@@ -975,6 +1298,12 @@
             camWarnEl.textContent = data.message;
             camWarnEl.classList.remove("d-none");
           }
+        } else if (violationType === "face_not_detected") {
+          const faceWarnEl = document.getElementById("faceOverlayWarningText");
+          if (faceWarnEl) {
+            faceWarnEl.textContent = data.message;
+            faceWarnEl.classList.remove("d-none");
+          }
         } else {
           showWarningOverlay(data.message, violationType === "fullscreen_exit");
         }
@@ -1006,27 +1335,56 @@
   function triggerTerminationUI(msg) {
     examEnded = true;
     examActive = false;
+    setFacePauseState(false);
     stopIntervalsAndStreams();
     document.getElementById("warningOverlay").classList.add("d-none");
     document.getElementById("cameraOverlay").classList.add("d-none");
+    document.getElementById("faceNotDetectedOverlay").classList.add("d-none");
     document.getElementById("terminatedOverlayMsg").textContent = msg;
     document.getElementById("terminatedOverlay").classList.remove("d-none");
   }
 
+  async function sendHeartbeatNow() {
+    if (!examActive || examEnded) return;
+    try {
+      const res = await fetch(`/api/tests/${TEST_ID}/heartbeat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullscreen_active: Boolean(document.fullscreenElement),
+          camera_connected: Boolean(cameraStream && cameraStream.getVideoTracks().some(t => t.readyState === "live")),
+          is_paused: isFacePaused,
+        }),
+      });
+      const data = await res.json();
+      if (data.attempt_status && data.attempt_status !== "Active") {
+        window.location.href = data.redirect_url || `/tests/${TEST_ID}/results`;
+        return;
+      }
+      if (typeof data.remaining_seconds === "number" && !isFacePaused) {
+        remainingSeconds = data.remaining_seconds;
+      }
+    } catch (e) {}
+  }
+
   function startTimersAndMonitoring() {
-    // 1. Countdown Timer
+    // 1. Countdown Timer (automatically pauses when face is missing)
     const timerText = document.getElementById("examTimerText");
     const timerPill = document.getElementById("examTimerPill");
     const renderTimer = () => {
       const m = Math.floor(remainingSeconds / 60);
       const s = remainingSeconds % 60;
-      timerText.textContent = `${m}:${s < 10 ? "0" : ""}${s}`;
-      timerPill.classList.toggle("urgent", remainingSeconds <= 120);
+      timerText.textContent = isFacePaused ? `${m}:${s < 10 ? "0" : ""}${s} (PAUSED)` : `${m}:${s < 10 ? "0" : ""}${s}`;
+      timerPill.classList.toggle("urgent", remainingSeconds <= 120 || isFacePaused);
     };
     renderTimer();
 
     countdownInterval = setInterval(() => {
       if (!examActive || examEnded) return;
+      if (isFacePaused) {
+        renderTimer();
+        return;
+      }
       remainingSeconds = Math.max(0, remainingSeconds - 1);
       renderTimer();
       if (remainingSeconds <= 0) {
@@ -1035,27 +1393,7 @@
     }, 1000);
 
     // 2. Backend Heartbeat (every 10 seconds)
-    heartbeatInterval = setInterval(async () => {
-      if (!examActive || examEnded) return;
-      try {
-        const res = await fetch(`/api/tests/${TEST_ID}/heartbeat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            fullscreen_active: Boolean(document.fullscreenElement),
-            camera_connected: Boolean(cameraStream && cameraStream.getVideoTracks().some(t => t.readyState === "live")),
-          }),
-        });
-        const data = await res.json();
-        if (data.attempt_status && data.attempt_status !== "Active") {
-          window.location.href = data.redirect_url || `/tests/${TEST_ID}/results`;
-          return;
-        }
-        if (typeof data.remaining_seconds === "number") {
-          remainingSeconds = data.remaining_seconds;
-        }
-      } catch (e) {}
-    }, 10000);
+    heartbeatInterval = setInterval(sendHeartbeatNow, 10000);
 
     // 3. Camera health check (every 3 seconds)
     if (REQUIRE_CAMERA) {
@@ -1150,13 +1488,26 @@
     clearInterval(countdownInterval);
     clearInterval(heartbeatInterval);
     clearInterval(cameraWatchInterval);
+    clearInterval(setupFaceInterval);
+    clearInterval(faceMonitorInterval);
     if (cameraStream) {
       cameraStream.getTracks().forEach(t => t.stop());
+      cameraStream = null;
     }
+    const setupVideo = document.getElementById("setupCameraPreview");
+    if (setupVideo) setupVideo.srcObject = null;
+    const examVideo = document.getElementById("examCameraPreview");
+    if (examVideo) examVideo.srcObject = null;
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
     }
   }
+
+  window.addEventListener("beforeunload", () => {
+    if (cameraStream) {
+      cameraStream.getTracks().forEach(t => t.stop());
+    }
+  });
 
   function openSubmitConfirm() {
     const unanswered = questions.filter(q => !isQuestionAnswered(q)).map((q, i) => questions.indexOf(q) + 1);

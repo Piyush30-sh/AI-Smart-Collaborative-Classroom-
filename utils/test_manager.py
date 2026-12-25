@@ -81,16 +81,29 @@ def get_test_window_state(test_row, now=None):
 
 
 def compute_attempt_remaining_seconds(test_row, attempt_row, now=None):
-    """Compute authoritative remaining seconds from backend started_at & deadline."""
+    """Compute authoritative remaining seconds from backend started_at, paused time & deadline."""
     now = now or datetime.now()
     duration_minutes = int(test_row["duration_minutes"] or 0)
     end_dt = parse_dt(test_row["deadline"])
+
+    paused_sec = 0
+    if attempt_row:
+        try:
+            paused_sec = int(attempt_row["paused_seconds"] or 0)
+        except Exception:
+            paused_sec = 0
+        try:
+            pause_start = parse_dt(attempt_row["pause_started_at"])
+            if pause_start:
+                paused_sec += max(0, int((now - pause_start).total_seconds()))
+        except Exception:
+            pass
 
     candidates = []
     if duration_minutes > 0 and attempt_row and attempt_row["started_at"]:
         started_dt = parse_dt(attempt_row["started_at"])
         if started_dt:
-            duration_end = started_dt + timedelta(minutes=duration_minutes)
+            duration_end = started_dt + timedelta(minutes=duration_minutes, seconds=paused_sec)
             candidates.append((duration_end - now).total_seconds())
     elif duration_minutes > 0:
         candidates.append(duration_minutes * 60)

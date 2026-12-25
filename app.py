@@ -1230,6 +1230,8 @@ def init_db():
             evaluated_by           INTEGER DEFAULT NULL,
             evaluated_at           TIMESTAMP DEFAULT NULL,
             results_published      INTEGER NOT NULL DEFAULT 0,
+            paused_seconds         INTEGER NOT NULL DEFAULT 0,
+            pause_started_at       TIMESTAMP DEFAULT NULL,
             UNIQUE(test_id, student_id),
             FOREIGN KEY (test_id) REFERENCES tests(id) ON DELETE CASCADE,
             FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE
@@ -1387,6 +1389,14 @@ def init_db():
     test_cols = [r[1] for r in conn.execute("PRAGMA table_info(tests)").fetchall()]
     if test_cols and 'manual_status' not in test_cols:
         conn.execute("ALTER TABLE tests ADD COLUMN manual_status TEXT DEFAULT ''")
+
+    # Ensure test_attempts supports pause tracking for face-not-detected auto-pause
+    attempt_cols = [r[1] for r in conn.execute("PRAGMA table_info(test_attempts)").fetchall()]
+    if attempt_cols:
+        if 'paused_seconds' not in attempt_cols:
+            conn.execute("ALTER TABLE test_attempts ADD COLUMN paused_seconds INTEGER NOT NULL DEFAULT 0")
+        if 'pause_started_at' not in attempt_cols:
+            conn.execute("ALTER TABLE test_attempts ADD COLUMN pause_started_at TIMESTAMP DEFAULT NULL")
 
     conn.commit()
     conn.close()
@@ -8661,6 +8671,7 @@ def api_test_proctor_event(test_id):
         "context_menu": "Right-click / context menu is disabled during the exam.",
         "drag_drop": "Drag-and-drop action is disabled during the exam.",
         "camera_disconnected": "Camera access was interrupted or disconnected.",
+        "face_not_detected": "Face not detected! Please return to the camera frame to resume the test.",
     }
     base_msg = raw_message or default_msgs.get(violation_type, "Exam proctoring violation detected.")
 
@@ -8687,6 +8698,12 @@ def api_test_proctor_event(test_id):
         conn.execute("UPDATE test_attempts SET camera_connected = 0, camera_permission = 'interrupted' WHERE id = ?", (attempt["id"],))
     elif violation_type == "fullscreen_exit":
         conn.execute("UPDATE test_attempts SET fullscreen_active = 0 WHERE id = ?", (attempt["id"],))
+    elif violation_type == "face_not_detected":
+        now_pause_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute(
+            "UPDATE test_attempts SET pause_started_at = COALESCE(pause_started_at, ?) WHERE id = ?",
+            (now_pause_str, attempt["id"]),
+        )
 
     terminated = False
     termination_reason = ""
@@ -8748,6 +8765,23 @@ def api_test_heartbeat(test_id):
             "redirect_url": url_for("student_test_result", test_id=test_id),
         })
 
+    now_dt = datetime.now()
+    now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+    is_paused = bool(data.get("is_paused"))
+
+    if is_paused and not attempt["pause_started_at"]:
+        conn.execute("UPDATE test_attempts SET pause_started_at = ? WHERE id = ?", (now_str, attempt["id"]))
+        attempt = conn.execute("SELECT * FROM test_attempts WHERE id = ?", (attempt["id"],)).fetchone()
+    elif not is_paused and attempt["pause_started_at"]:
+        p_dt = _parse_test_dt(attempt["pause_started_at"])
+        delta_sec = max(0, int((now_dt - p_dt).total_seconds())) if p_dt else 0
+        new_paused = int(attempt["paused_seconds"] or 0) + delta_sec
+        conn.execute(
+            "UPDATE test_attempts SET paused_seconds = ?, pause_started_at = NULL WHERE id = ?",
+            (new_paused, attempt["id"]),
+        )
+        attempt = conn.execute("SELECT * FROM test_attempts WHERE id = ?", (attempt["id"],)).fetchone()
+
     rem = _compute_test_remaining(test_row, attempt)
     fs_active = 1 if data.get("fullscreen_active") else 0
     cam_conn = 1 if data.get("camera_connected") else 0
@@ -8767,6 +8801,7 @@ def api_test_heartbeat(test_id):
         "attempt_status": TEST_STATUS_ACTIVE,
         "remaining_seconds": rem,
         "warning_count": attempt["warning_count"],
+        "is_paused": bool(attempt["pause_started_at"]),
     })
 
 
