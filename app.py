@@ -76,7 +76,8 @@ import sys
 import shutil
 from docx import Document
 from pptx import Presentation
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 import base64
 
@@ -8127,32 +8128,204 @@ def faculty_test_export_report(test_id):
         return redirect(url_for("tests_hub"))
 
     roster = _build_faculty_test_roster(conn, test_row)
+    all_violations = conn.execute(
+        """SELECT v.*, u.name AS student_name, u.email AS student_email
+           FROM test_violations v
+           JOIN users u ON u.id = v.student_id
+           WHERE v.test_id = ?
+           ORDER BY v.id ASC""",
+        (test_id,),
+    ).fetchall()
     conn.close()
 
-    lines = [
-        "=" * 95,
-        f"PROCTORING & PERFORMANCE REPORT: {test_row['title'].upper()}",
-        f"Subject: {test_row['subject'] or 'General'} | Classroom: {test_row['class_name'] or 'Selected Students'}",
-        f"Duration: {test_row['duration_minutes']} mins | Total Marks: {test_row['total_marks']}",
-        f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        "=" * 95,
-        "",
-        f"{'Student':<24} | {'Status':<38} | {'Score':<11} | {'Warn':<5} | {'Camera'}",
-        "-" * 95,
-    ]
-    for r in roster:
-        score_str = f"{r['total_score']}/{r['max_marks']}"
-        warn_str = f"{r['warning_count']}/{r['max_warnings']}"
-        cam_str = r["camera_permission"]
-        lines.append(
-            f"{r['student_name'][:23]:<24} | {r['status'][:37]:<38} | {score_str:<11} | {warn_str:<5} | {cam_str}"
-        )
-        if r["violations"]:
-            for v in reversed(r["violations"]):
-                lines.append(f"    -> [{v['created_at']}] ({v['violation_type']}) {v['message']}")
+    wb = Workbook()
 
-    filename = f"test_{test_id}_Test_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
-    return _quiz_txt_response(filename, "\n".join(lines))
+    # Palette & shared styles
+    header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True, size=11)
+    title_font = Font(color="0F172A", bold=True, size=14)
+    meta_font = Font(color="475569", italic=True, size=10)
+    danger_fill = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+    warn_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    success_fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+
+    def _autosize(ws):
+        for col in ws.columns:
+            max_len = 0
+            col_letter = get_column_letter(col[0].column)
+            for cell in col:
+                val = str(cell.value or "")
+                if len(val) > max_len:
+                    max_len = len(val)
+            ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 55)
+
+    # ── Sheet 1: Student Summary ──────────────────────────────────────────────
+    ws_summary = wb.active
+    ws_summary.title = "Student Summary"
+    ws_summary.append([f"CLassroom Test Report : {test_row['title']}"]) #-- PROCTORING & PERFORMANCE REPORT---
+    ws_summary["A1"].font = title_font
+    ws_summary.append([
+        f"Subject: {test_row['subject'] or 'General'}",
+        f"Classroom: {test_row['class_name'] or 'Selected Students'}",
+        f"Duration: {test_row['duration_minutes']} mins",
+        f"Total Marks: {test_row['total_marks']}",
+        f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+    ])
+    for cell in ws_summary[2]:
+        cell.font = meta_font
+    ws_summary.append([])
+
+    summary_headers = [
+        "Student Name",
+        "Student Email",
+        "Status",
+        "Auto Score",
+        "Manual Score",
+        "Total Score",
+        "Max Marks",
+        "Percentage (%)",
+        "Warnings Used",
+        "Max Warnings",
+        "Camera Permission",
+        "Camera Connected",
+        "Tab Switches",
+        "Full-Screen Exits",
+        "Copy/Paste Attempts",
+        "Camera Drops",
+        "Started At",
+        "Ended At",
+        "Termination Reason",
+        "Faculty Feedback",
+    ]
+    ws_summary.append(summary_headers)
+    header_row_idx = ws_summary.max_row
+    for cell in ws_summary[header_row_idx]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws_summary.freeze_panes = f"A{header_row_idx + 1}"
+
+    for r in roster:
+        max_m = float(r["max_marks"] or 0)
+        tot_s = float(r["total_score"] or 0)
+        pct = round((tot_s / max_m) * 100, 1) if max_m > 0 else 0.0
+        ws_summary.append([
+            r["student_name"],
+            r["student_email"],
+            r["status"],
+            r["auto_score"],
+            r["manual_score"],
+            tot_s,
+            max_m,
+            pct,
+            r["warning_count"],
+            r["max_warnings"],
+            r["camera_permission"],
+            "Yes" if r["camera_connected"] else "No",
+            r["tab_switches"],
+            r["fullscreen_exits"],
+            r["copy_attempts"],
+            r["camera_drops"],
+            r["started_at"] or "",
+            r["ended_at"] or "",
+            r["termination_reason"] or "",
+            r["faculty_feedback"] or "",
+        ])
+        cur_row = ws_summary[ws_summary.max_row]
+        if r["status"] == TEST_STATUS_TERMINATED:
+            for cell in cur_row:
+                cell.fill = danger_fill
+        elif r["warning_count"] > 0:
+            cur_row[8].fill = warn_fill
+        elif r["status"] in (TEST_STATUS_EVALUATED, TEST_STATUS_SUBMITTED):
+            cur_row[2].fill = success_fill
+
+    _autosize(ws_summary)
+
+    # ── Sheet 2: Violation Log ────────────────────────────────────────────────
+    ws_violations = wb.create_sheet(title="Violation Log")
+    ws_violations.append([f"DETAILED PROCTORING VIOLATION LOG: {test_row['title']}"])
+    ws_violations["A1"].font = title_font
+    ws_violations.append([])
+
+    v_headers = [
+        "Student Name",
+        "Student Email",
+        "Timestamp",
+        "Violation Type",
+        "Counted As Warning",
+        "Warning #",
+        "Message",
+        "Details",
+    ]
+    ws_violations.append(v_headers)
+    v_header_idx = ws_violations.max_row
+    for cell in ws_violations[v_header_idx]:
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws_violations.freeze_panes = f"A{v_header_idx + 1}"
+
+    if all_violations:
+        for v in all_violations:
+            is_warn = bool(v["counted_as_warning"])
+            ws_violations.append([
+                v["student_name"],
+                v["student_email"],
+                v["created_at"] or "",
+                v["violation_type"],
+                "Yes" if is_warn else "No (Info)",
+                v["warning_number"] if is_warn else 0,
+                v["message"],
+                v["details"] or "",
+            ])
+            if is_warn:
+                ws_violations[ws_violations.max_row][4].fill = warn_fill
+    else:
+        ws_violations.append(["No proctoring violations recorded for this test."])
+
+    _autosize(ws_violations)
+
+    # ── Sheet 3: Test Overview ────────────────────────────────────────────────
+    ws_overview = wb.create_sheet(title="Test Overview")
+    ws_overview.append(["Metric", "Value"])
+    for cell in ws_overview[1]:
+        cell.fill = header_fill
+        cell.font = header_font
+
+    submitted_list = [
+        r for r in roster
+        if r["attempt_id"] and r["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED, TEST_STATUS_TERMINATED)
+    ]
+    avg_score = round(sum(r["total_score"] for r in submitted_list) / len(submitted_list), 2) if submitted_list else 0.0
+    overview_rows = [
+        ("Test Title", test_row["title"]),
+        ("Subject", test_row["subject"] or "General"),
+        ("Classroom / Scope", test_row["class_name"] or "Selected Students"),
+        ("Duration (Minutes)", test_row["duration_minutes"]),
+        ("Total Marks", test_row["total_marks"]),
+        ("Assigned Students", len(roster)),
+        ("Active Attempts", sum(1 for r in roster if r["status"] == TEST_STATUS_ACTIVE)),
+        ("Submitted / Evaluated", sum(1 for r in roster if r["status"] in (TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED))),
+        ("Terminated (Max Warnings)", sum(1 for r in roster if r["status"] == TEST_STATUS_TERMINATED)),
+        ("Missed", sum(1 for r in roster if r["status"] == TEST_STATUS_MISSED)),
+        ("Total Counted Warnings", sum(r["warning_count"] for r in roster)),
+        ("Average Score", avg_score),
+        ("Report Generated At", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+    ]
+    for metric, val in overview_rows:
+        ws_overview.append([metric, val])
+    _autosize(ws_overview)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+
+    filename = f"test_{test_id}_violation_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    response = make_response(output.getvalue())
+    response.headers["Content-Type"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
 
 
 @app.route("/tests/<int:test_id>/enroll", methods=["POST"])
