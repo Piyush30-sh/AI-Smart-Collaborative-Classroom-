@@ -65,40 +65,51 @@
     color: rgba(255, 255, 255, 0.9) !important;
   }
 
-  .cls-faculty-announcement-bar > input[type="text"] {
-    min-width: 160px;
+  .cls-faculty-announcement-bar {
+    display: grid;
+    grid-template-rows:auto;
+    align-items: center;
+    gap: 1.0rem;
+  }
 
+  .cls-faculty-announcement-bar > input[type="text"] {
+    width: 100%;
+    min-width: 0;
+    min-height: 3.125rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid #3e4c64;
+    border-radius: 2.5rem;
   }
 
   .cls-faculty-announcement-bar > .modern-file-dropzone {
-    flex: 0 1 340px;
-    width: 340px;
-    min-width: 320px;
-    min-height: 52px;
-    padding: 0.65rem 0.8rem;
-    border-radius: 20px;
-    
+    width: 100%;
+    min-width: 0;
+    min-height: 3.5rem;
+    padding: 0.375rem 0.625rem;
+    gap: 0.5rem;
+    border-radius: 1rem;
+  }
+
+  .cls-faculty-announcement-bar > .modern-file-dropzone .modern-file-icon {
+    width: 2.5rem;
+    height: 2.5rem;
+    flex-basis: 2.5rem;
+    border-radius: 0.75rem;
+    font-size: 1rem;
   }
 
   @media (max-width: 720px) {
     .cls-faculty-announcement-bar {
-      flex-wrap: wrap;
-    }
-
-    .cls-faculty-announcement-bar > input[type="text"] {
-      flex: 1 1 calc(100% - 2rem);
-      min-width: 0;
+      grid-template-columns: auto minmax(0, 1fr);
     }
 
     .cls-faculty-announcement-bar > .modern-file-dropzone {
-      flex: 0 1 340px;
-      width: 340px;
-      min-width: min(100%, 280px);
+      grid-column: 1 / -1;
     }
 
     .cls-faculty-announcement-bar > button {
-      margin-left: auto;
-     
+      grid-column: 2;
+      justify-self: end;
     }
   }
 
@@ -626,13 +637,12 @@
                     " rows="2" name="instructions" placeholder="Optional directions..."></textarea>
                 </div>
                 <div class="mb-3">
-                  <label class="form-label small fw-semibold" style="color: var(--cls-muted)">Attachment / Reference
-                    Material (Optional)</label>
+                  <label class="form-label small fw-semibold" style="color: var(--cls-muted)">Attachment / Reference Material (Optional)</label>
                   <input type="file" class="form-control form-control-sm" style="
                       border-radius: 10px;
                       border: 1px solid var(--cls-border);
                     " name="attachment"
-                    accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.zip,.rar,.png,.jpg,.jpeg,.py,.js,.html,.css,.java,.cpp,.c,.md,.csv,.xlsx" />
+                    accept="All Types" />
                   <div class="form-text small text-muted">
                     Supports PDFs, documents, code files, notes, and archives.
                   </div>
@@ -1128,15 +1138,16 @@
 
           <!-- Broadcast Form -->
           <form method="post" action="{{ url_for('classroom_send_message') }}" enctype="multipart/form-data"
-            class="mb-4">
+            class="mb-4" >
             <input type="hidden" name="classroom_id" value="{{ selected_classroom.id }}" />
             <input type="hidden" name="recipient_student_id" value="all" />
             <div class="cls-broadcast-bar cls-faculty-announcement-bar">
+
               <i class="fas fa-volume-up" style="color: #ca8a04; font-size: 0.9rem"></i>
               <input type="text" name="message" placeholder="Post an announcement to all students in this classroom..."
                 required />
               <input type="file" class="form-control form-control-sm border-0" name="attachment" accept=".pdf,image/*"
-                style="max-width: 130px; background: transparent" />
+                style="background: transparent" />
               <button class="btn btn-sm fw-semibold rounded-pill px-3" style="
                   background: #fef08a;
                   color: #713f12;

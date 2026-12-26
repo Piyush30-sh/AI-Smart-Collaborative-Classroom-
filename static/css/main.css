@@ -6029,6 +6029,7 @@ h6,
   transition: background .18s, border-color .18s;
 }
 
+
 .student-roster-row:hover {
   background: var(--cls-primary-light);
   border-color: rgba(37, 99, 235, 0.25);

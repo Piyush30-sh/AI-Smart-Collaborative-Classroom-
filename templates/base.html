@@ -182,11 +182,7 @@
                 class="nav-label">Students</span>
             </a>
           </li>
-          <!--- <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'tasks' %}active{% endif %}" href="{{ url_for('tasks') }}">
-              <span class="nav-icon-wrap"><i class="fas fa-tasks"></i></span><span class="nav-label">Tasks</span>
-            </a>
-          </li> -->
+        
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint == 'resources' %}active{% endif %}"
               href="{{ url_for('resources') }}">
@@ -196,8 +192,7 @@
           </li>
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint == 'quiz' %}active{% endif %}" href="{{ url_for('quiz') }}">
-              <span class="nav-icon-wrap"><i class="fas fa-circle-question"></i></span><span class="nav-label">Quiz
-                Management</span>
+              <span class="nav-icon-wrap"><i class="fas fa-circle-question"></i></span><span class="nav-label">Quiz Management</span>
             </a>
           </li>
           <li class="nav-item">

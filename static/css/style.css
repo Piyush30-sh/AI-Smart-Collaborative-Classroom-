@@ -136,7 +136,7 @@ body::after,
     height: 56px;
     position: absolute;
     top: 50%;
-    left: calc(50% - 226px);
+    left: calc(50% - 200px);
     transform: translate(-50%, -50%);
     background: transparent;
     border: 1px solid rgba(27, 42, 74, 0.12);
@@ -156,9 +156,14 @@ body::after,
     overflow: visible;
   }
 
+  #mainNav .navbar-nav--faculty > .nav-item:nth-child(5) {
+    flex-basis: 108px;
+    width: 108px;
+  }
+
   #mainNav .navbar-nav--faculty > .nav-item:last-child {
-    flex-basis: 120px;
-    width: 120px;
+    flex-basis: 80px;
+    width: 80px;
   }
 
   /* Base nav link inside the dark pill */
