@@ -201,6 +201,12 @@
               <span class="nav-icon-wrap"><i class="fas fa-file-signature"></i></span><span class="nav-label">Tests</span>
             </a>
           </li>
+          <li class="nav-item">
+            <a class="nav-link {% if request.endpoint in ('vclass_hub', 'vclass_room') %}active{% endif %}"
+              href="{{ url_for('vclass_hub') }}">
+              <span class="nav-icon-wrap"><i class="fas fa-video"></i></span><span class="nav-label">V-Class</span>
+            </a>
+          </li>
           {% else %}
           <li class="nav-item">
             <a class="nav-link {% if request.endpoint == 'dashboard' %}active{% endif %}"
@@ -223,20 +229,10 @@
             </a>
           </li>
           <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'subjects' %}active{% endif %}"
-              href="{{ url_for('subjects') }}">
-              <span class="nav-icon-wrap"><i class="fas fa-book-open"></i></span><span class="nav-label">Subjects</span>
-            </a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'planner' %}active{% endif %}" href="{{ url_for('planner') }}">
+            <a class="nav-link {% if request.endpoint in ('planner', 'planner_remaining', 'subjects', 'tasks') %}active{% endif %}"
+              href="{{ url_for('planner') }}">
               <span class="nav-icon-wrap"><i class="fas fa-calendar-alt"></i></span><span
                 class="nav-label">Planner</span>
-            </a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link {% if request.endpoint == 'tasks' %}active{% endif %}" href="{{ url_for('tasks') }}">
-              <span class="nav-icon-wrap"><i class="fas fa-tasks"></i></span><span class="nav-label">Tasks</span>
             </a>
           </li>
           <li class="nav-item">
@@ -250,6 +246,13 @@
               href="{{ url_for('tests_hub') }}">
               <span class="nav-icon-wrap"><i class="fas fa-laptop-code"></i></span><span
                 class="nav-label">Tests</span>
+            </a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link {% if request.endpoint in ('vclass_hub', 'vclass_room') %}active{% endif %}"
+              href="{{ url_for('vclass_hub') }}">
+              <span class="nav-icon-wrap"><i class="fas fa-video"></i></span><span
+                class="nav-label">V-Class</span>
             </a>
           </li>
           {% endif %}
