@@ -527,17 +527,15 @@ def quiz_delete(quiz_id):
         return jsonify({"status": "error", "message": "Unauthorized"}), 403
 
     conn = get_db()
-    quiz_row = conn.execute("SELECT id, title FROM quizzes WHERE id = ? AND faculty_id = ?", (quiz_id, uid)).fetchone()
-    if not quiz_row:
-        conn.close()
+    from classroom_app.services.settings_service import delete_quizzes_bulk
+
+    deleted = delete_quizzes_bulk(conn, [quiz_id], uid)
+    conn.close()
+    if not deleted:
         flash("Quiz not found.", "danger")
         return redirect(url_for("quiz"))
 
-    conn.execute("DELETE FROM quizzes WHERE id = ?", (quiz_id,))
-    conn.commit()
-    conn.close()
-
-    flash(f"Quiz \"{quiz_row['title']}\" has been deleted.", "success")
+    flash(f"Quiz \"{deleted[0]['title']}\" has been deleted.", "success")
     return redirect(url_for("quiz"))
 
 

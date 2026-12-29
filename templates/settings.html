@@ -1,34 +1,50 @@
 {% extends 'base.html' %}
-{% block title %}Settings — AI Study Planner{% endblock %}
+{% block title %}Settings — AI SmartClass{% endblock %}
 
 {% block content %}
-<div class="container py-4">
-  
-  <!-- Header -->
-  <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
-    <div>
-      <div class="d-inline-flex align-items-center gap-2 mb-2 fw-bold text-uppercase text-primary"
-        style="font-size: 0.78rem; letter-spacing: 0.08em; line-height: 1;">
+<div class="container-fluid px-4 py-4">
+
+  <!-- Hero Banner -->
+  <div class="faculty-header d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+    <div class="position-relative" style="z-index: 1;">
+      <div class="d-inline-flex align-items-center gap-2 mb-2 fw-bold text-uppercase"
+        style="font-size: 0.78rem; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.9); line-height: 1;">
         <i class="fas fa-sliders" style="font-size: 0.85rem; opacity: 0.95;"></i>
         <span>{% if user_type == 'faculty' %}Faculty Controls{% else %}Student Preferences{% endif %}</span>
       </div>
-      <h3 class="fw-bold mb-1">Settings &amp; Workspace Preferences</h3>
-      <p class="text-muted small mb-0">Configure study routines, focus timers, and manage your classrooms and students.</p>
+      <h1 class="h2 fw-bold text-white mb-1">Settings &amp; Workspace Controls</h1>
+      <p class="mb-0 text-white-50">
+        {% if user_type == 'faculty' %}
+        Configure focus timers, manage enrolled rosters, and safely clean up past V-Class, Test, and Quiz sessions.
+        {% else %}
+        Manage your profile, password, notification alerts, daily study limits, and enrolled classrooms.
+        {% endif %}
+      </p>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
+      <a href="{{ url_for('manage_data') }}" class="btn quick-action-btn">
+        <i class="fas fa-database"></i> Manage Data
+      </a>
       {% if user_type == 'faculty' %}
-      <a href="{{ url_for('classrooms') }}" class="btn btn-outline-primary rounded-pill px-3">
-        <i class="fas fa-chalkboard me-1"></i> Open Classrooms
+      <a href="{{ url_for('classrooms') }}" class="btn quick-action-btn">
+        <i class="fas fa-chalkboard"></i> Open Classrooms
       </a>
       {% endif %}
     </div>
   </div>
 
+  <!-- Toast feedback container -->
+  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="settingsToastContainer" style="z-index: 1085;"></div>
+
+  {% if user_type == 'faculty' %}
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- FACULTY SETTINGS                                                       -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
   <div class="row g-4">
-    
-    <!-- Left Column: Study Routine & Timers -->
+
+    <!-- Left Column: Daily Schedule & Timers + Delete Classroom -->
     <div class="col-lg-5">
-      <div class="card shadow-sm border-0 rounded-4 h-100">
+      <div class="card shadow-sm border-0 rounded-4 mb-4">
         <div class="card-body p-4">
           <div class="d-flex align-items-center gap-2 mb-3">
             <div class="stat-icon-badge icon-blue" style="width:38px;height:38px;font-size:1rem;">
@@ -40,42 +56,42 @@
             </div>
           </div>
 
-          <form method="POST">
+          <form method="POST" action="{{ url_for('settings') }}">
+            <input type="hidden" name="action" value="timers" />
             <div class="mb-3">
               <label for="daily_limit" class="form-label fw-semibold">Daily Study Hours Cap</label>
               <div class="input-group">
                 <input type="number" step="0.5" min="0" class="form-control" id="daily_limit" name="daily_limit" value="{{ daily_limit }}" required />
                 <span class="input-group-text">Hours / day</span>
               </div>
-              <div class="form-text">Used by the AI planner to balance scheduled daily study sessions.</div>
             </div>
 
             <div class="row g-3 mb-3">
               <div class="col-6">
                 <label for="focus_minutes" class="form-label fw-semibold small">Focus Session</label>
                 <div class="input-group input-group-sm">
-                  <input type="number" min="1" class="form-control" id="focus_minutes" name="focus_minutes" value="{{ timer_focus if timer_focus is defined else 25 }}" required />
+                  <input type="number" min="1" class="form-control" id="focus_minutes" name="focus_minutes" value="{{ timer_focus|default(25) }}" required />
                   <span class="input-group-text">min</span>
                 </div>
               </div>
               <div class="col-6">
                 <label for="short_minutes" class="form-label fw-semibold small">Short Break</label>
                 <div class="input-group input-group-sm">
-                  <input type="number" min="1" class="form-control" id="short_minutes" name="short_minutes" value="{{ timer_short if timer_short is defined else 5 }}" required />
+                  <input type="number" min="1" class="form-control" id="short_minutes" name="short_minutes" value="{{ timer_short|default(5) }}" required />
                   <span class="input-group-text">min</span>
                 </div>
               </div>
               <div class="col-6">
                 <label for="long_minutes" class="form-label fw-semibold small">Long Break</label>
                 <div class="input-group input-group-sm">
-                  <input type="number" min="1" class="form-control" id="long_minutes" name="long_minutes" value="{{ timer_long if timer_long is defined else 15 }}" required />
+                  <input type="number" min="1" class="form-control" id="long_minutes" name="long_minutes" value="{{ timer_long|default(15) }}" required />
                   <span class="input-group-text">min</span>
                 </div>
               </div>
               <div class="col-6">
                 <label for="sessions_before_long" class="form-label fw-semibold small">Sessions / Long Break</label>
                 <div class="input-group input-group-sm">
-                  <input type="number" min="1" class="form-control" id="sessions_before_long" name="sessions_before_long" value="{{ timer_sessions_before_long if timer_sessions_before_long is defined else 4 }}" required />
+                  <input type="number" min="1" class="form-control" id="sessions_before_long" name="sessions_before_long" value="{{ timer_sessions_before_long|default(4) }}" required />
                   <span class="input-group-text">sets</span>
                 </div>
               </div>
@@ -87,172 +103,696 @@
           </form>
         </div>
       </div>
-    </div>
 
-    <!-- Right Column: Faculty Classroom & Student Management -->
-    <div class="col-lg-7">
-      {% if user_type == 'faculty' %}
-        
-        <!-- Section 1: Enrolled Student Removal & Roster Control -->
-        <div class="card shadow-sm border-0 rounded-4 mb-4">
-          <div class="card-body p-4">
-            <div class="d-flex align-items-center justify-content-between mb-3">
-              <div class="d-flex align-items-center gap-2">
-                <div class="stat-icon-badge icon-purple" style="width:38px;height:38px;font-size:1rem;">
-                  <i class="fas fa-users-gear"></i>
-                </div>
-                <div>
-                  <h5 class="fw-bold mb-0">Classroom Student Management</h5>
-                  <small class="text-muted">Manage rosters and remove students from your classrooms</small>
-                </div>
-              </div>
-              <span class="badge bg-primary-subtle text-primary rounded-pill px-3 py-1">
-                {{ classrooms_with_students|length }} Classrooms
-              </span>
-            </div>
-
-            {% if classrooms_with_students %}
-              <div class="accordion" id="classroomRosterAccordion">
-                {% for c in classrooms_with_students %}
-                  <div class="accordion-item border rounded-3 mb-3 overflow-hidden shadow-none">
-                    <h2 class="accordion-header" id="headingClass{{ c.id }}">
-                      <button class="accordion-button {% if not loop.first %}collapsed{% endif %} px-3 py-3" type="button" data-bs-toggle="collapse" data-bs-target="#collapseClass{{ c.id }}" aria-expanded="{{ 'true' if loop.first else 'false' }}" aria-controls="collapseClass{{ c.id }}">
-                        <div class="d-flex align-items-center justify-content-between w-100 me-3">
-                          <div class="d-flex align-items-center gap-2">
-                            <span class="fw-bold text-dark">{{ c.class_name }}</span>
-                            <span class="badge" style="background:var(--cls-primary-light);color:var(--cls-primary);font-family:monospace;font-size:0.75rem;">
-                              {{ c.class_code }}
-                            </span>
-                          </div>
-                          <span class="badge rounded-pill bg-light text-secondary border">
-                            {{ c.students|length }} Student{% if c.students|length != 1 %}s{% endif %}
-                          </span>
-                        </div>
-                      </button>
-                    </h2>
-                    <div id="collapseClass{{ c.id }}" class="accordion-collapse collapse {% if loop.first %}show{% endif %}" aria-labelledby="headingClass{{ c.id }}" data-bs-parent="#classroomRosterAccordion">
-                      <div class="accordion-body p-3 bg-light-subtle">
-                        {% if c.students %}
-                          <div class="table-responsive">
-                            <table class="table table-hover align-middle mb-0">
-                              <thead>
-                                <tr class="text-muted small">
-                                  <th>Student Name</th>
-                                  <th>Email</th>
-                                  <th>Joined Date</th>
-                                  <th class="text-end">Action</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {% for s in c.students %}
-                                  <tr>
-                                    <td>
-                                      <div class="d-flex align-items-center gap-2">
-                                        <div class="student-avatar" style="width:28px;height:28px;font-size:0.75rem;">{{ s.name[:2]|upper }}</div>
-                                        <span class="fw-semibold">{{ s.name }}</span>
-                                      </div>
-                                    </td>
-                                    <td><small class="text-muted">{{ s.email }}</small></td>
-                                    <td><small class="text-muted">{{ s.joined_at[:10] if s.joined_at else 'Active' }}</small></td>
-                                    <td class="text-end">
-                                      <form method="post" action="{{ url_for('remove_student_from_classroom', class_id=c.id, student_id=s.id) }}" onsubmit="return confirm('Are you sure you want to remove student &quot;{{ s.name|escape }}&quot; from &quot;{{ c.class_name|escape }}&quot;?');">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-2.5 py-1" title="Remove student from classroom">
-                                          <i class="fas fa-user-minus me-1"></i>Remove
-                                        </button>
-                                      </form>
-                                    </td>
-                                  </tr>
-                                {% endfor %}
-                              </tbody>
-                            </table>
-                          </div>
-                        {% else %}
-                          <div class="text-center py-3 text-muted small">
-                            <i class="fas fa-user-graduate mb-1 opacity-50"></i>
-                            <div>No students currently enrolled in this classroom.</div>
-                          </div>
-                        {% endif %}
-                      </div>
-                    </div>
-                  </div>
-                {% endfor %}
-              </div>
-            {% else %}
-              <div class="text-center py-4 text-muted">
-                <i class="fas fa-chalkboard fa-2x mb-2 opacity-50"></i>
-                <p class="mb-0 small">No classrooms created yet. Create a classroom to enroll and manage students.</p>
-              </div>
-            {% endif %}
-          </div>
-        </div>
-
-        <!-- Section 2: Danger Zone / Delete Classroom -->
-        <div class="card shadow-sm border-0 rounded-4 border-danger border-opacity-25">
-          <div class="card-body p-4">
-            <div class="d-flex align-items-center gap-2 mb-2">
-              <div class="stat-icon-badge" style="width:38px;height:38px;font-size:1rem;background:rgba(239,68,68,0.12);color:#ef4444;">
-                <i class="fas fa-triangle-exclamation"></i>
+      <!-- Classroom Student Management -->
+      <div class="card shadow-sm border-0 rounded-4 mb-4">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center justify-content-between mb-3">
+            <div class="d-flex align-items-center gap-2">
+              <div class="stat-icon-badge icon-purple" style="width:38px;height:38px;font-size:1rem;">
+                <i class="fas fa-users-gear"></i>
               </div>
               <div>
-                <h5 class="fw-bold mb-0 text-danger">Delete Classroom (Danger Zone)</h5>
-                <small class="text-muted">Permanently deletes a classroom and all associated resources and messages</small>
+                <h5 class="fw-bold mb-0">Classroom Rosters</h5>
+                <small class="text-muted">Remove students from classrooms</small>
               </div>
             </div>
+            <span class="badge bg-primary-subtle text-primary rounded-pill px-3 py-1">
+              {{ classrooms_with_students|length }} Classrooms
+            </span>
+          </div>
 
-            {% if created_classrooms %}
-              <div class="list-group list-group-flush mb-0 mt-3">
-                {% for c in created_classrooms %}
-                  <div class="list-group-item px-0 py-3 d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom">
-                    <div>
-                      <div class="fw-semibold">{{ c.class_name }}</div>
-                      <small class="text-muted">Code: <span class="font-monospace">{{ c.class_code }}</span></small>
-                    </div>
-                    <div>
-                      <form method="post" action="{{ url_for('delete_classroom', class_id=c.id) }}" class="d-flex align-items-center gap-2" data-expected="{{ c.class_name|escape }}" onsubmit="return confirmDeleteClassroom(this)">
-                        <input type="text" name="confirm_name" class="form-control form-control-sm" placeholder="Type classroom name" style="max-width:180px;" required>
-                        <button type="submit" class="btn btn-sm btn-danger rounded-pill px-3">
-                          <i class="fas fa-trash me-1"></i>Delete
+          {% if classrooms_with_students %}
+          <div class="accordion" id="classroomRosterAccordion">
+            {% for c in classrooms_with_students %}
+            <div class="accordion-item border rounded-3 mb-2 overflow-hidden shadow-none">
+              <h2 class="accordion-header" id="headingClass{{ c.id }}">
+                <button class="accordion-button {% if not loop.first %}collapsed{% endif %} px-3 py-2" type="button" data-bs-toggle="collapse" data-bs-target="#collapseClass{{ c.id }}">
+                  <div class="d-flex align-items-center justify-content-between w-100 me-2">
+                    <span class="fw-bold">{{ c.class_name }} <span class="badge bg-secondary-subtle text-secondary font-monospace ms-1">{{ c.class_code }}</span></span>
+                    <span class="badge rounded-pill {% if c.students %}bg-success-subtle text-success{% else %}bg-secondary-subtle text-secondary{% endif %}">
+                      {{ c.students|length }}
+                    </span>
+                  </div>
+                </button>
+              </h2>
+              <div id="collapseClass{{ c.id }}" class="accordion-collapse collapse {% if loop.first %}show{% endif %}" data-bs-parent="#classroomRosterAccordion">
+                <div class="accordion-body p-2">
+                  {% if c.students %}
+                  <div class="list-group list-group-flush">
+                    {% for st in c.students %}
+                    <div class="list-group-item d-flex align-items-center justify-content-between py-2 px-2">
+                      <div>
+                        <div class="fw-semibold small">{{ st.name }}</div>
+                        <small class="text-muted">{{ st.email }}</small>
+                      </div>
+                      <form method="POST" action="{{ url_for('remove_student_from_classroom', class_id=c.id, student_id=st.id) }}"
+                            onsubmit="return confirm('Remove {{ st.name|escape }} from {{ c.class_name|escape }}?');">
+                        <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-2 py-1">
+                          <i class="fas fa-user-minus"></i>
                         </button>
                       </form>
                     </div>
+                    {% endfor %}
                   </div>
-                {% endfor %}
+                  {% else %}
+                  <div class="text-muted small py-2 text-center">No students enrolled.</div>
+                  {% endif %}
+                </div>
               </div>
-            {% else %}
-              <p class="text-muted small mb-0 mt-2">No classrooms available to delete.</p>
-            {% endif %}
+            </div>
+            {% endfor %}
           </div>
+          {% else %}
+          <div class="text-center py-3 text-muted small">No classrooms created yet.</div>
+          {% endif %}
         </div>
+      </div>
 
-      {% else %}
-        <!-- Student Information Card -->
-        <div class="card shadow-sm border-0 rounded-4">
-          <div class="card-body p-4">
-            <div class="d-flex align-items-center gap-2 mb-3">
-              <div class="stat-icon-badge icon-green" style="width:38px;height:38px;font-size:1rem;">
-                <i class="fas fa-shield-halved"></i>
-              </div>
-              <div>
-                <h5 class="fw-bold mb-0">Student Account Controls</h5>
-                <small class="text-muted">Your active learning sessions and enrolled courses</small>
-              </div>
+      <!-- Delete Classroom Danger Zone -->
+      <div class="card shadow-sm border border-danger border-opacity-25 rounded-4">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <div class="stat-icon-badge" style="width:38px;height:38px;font-size:1rem;background:rgba(239,68,68,0.12);color:#ef4444;">
+              <i class="fas fa-triangle-exclamation"></i>
             </div>
-            <p class="small text-muted mb-3">
-              Your daily hours limit and focus session parameters help the AI timetable generator create balanced, achievable study routines without burnout.
-            </p>
-            <div class="d-flex gap-2">
-              <a href="{{ url_for('classrooms') }}" class="btn btn-outline-primary rounded-pill px-3">
-                <i class="fas fa-chalkboard me-1"></i> My Enrolled Classrooms
-              </a>
-              <a href="{{ url_for('planner') }}" class="btn btn-outline-success rounded-pill px-3">
-                <i class="fas fa-calendar-day me-1"></i> Open AI Planner
-              </a>
+            <div>
+              <h5 class="fw-bold mb-0 text-danger">Delete Classroom (Danger Zone)</h5>
+              <small class="text-muted">Deletes classroom, resources, tests, V-Classes &amp; files</small>
             </div>
           </div>
+
+          {% if created_classrooms %}
+          <div class="list-group list-group-flush mb-0 mt-3">
+            {% for c in created_classrooms %}
+            <div class="list-group-item px-0 py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div>
+                <div class="fw-semibold">{{ c.class_name }}</div>
+                <small class="text-muted">Code: <span class="font-monospace">{{ c.class_code }}</span></small>
+              </div>
+              <form method="post" action="{{ url_for('delete_classroom', class_id=c.id) }}" class="d-flex align-items-center gap-2" data-expected="{{ c.class_name|escape }}" onsubmit="return confirmDeleteClassroom(this)">
+                <input type="text" name="confirm_name" class="form-control form-control-sm" placeholder="Type classroom name" style="max-width:165px;" required>
+                <button type="submit" class="btn btn-sm btn-danger rounded-pill px-3">
+                  <i class="fas fa-trash me-1"></i>Delete
+                </button>
+              </form>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="text-muted small mb-0 mt-2">No classrooms available to delete.</p>
+          {% endif %}
         </div>
-      {% endif %}
+      </div>
     </div>
 
+    <!-- Right Column: Delete Sessions / Cleanup Hub -->
+    <div class="col-lg-7">
+      <div class="card shadow-sm border-0 rounded-4 h-100" id="facultyCleanupCard">
+        <div class="card-body p-4">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+              <div class="stat-icon-badge" style="width:42px;height:42px;font-size:1.1rem;background:rgba(220,38,38,0.12);color:#dc2626;">
+                <i class="fas fa-broom"></i>
+              </div>
+              <div>
+                <h5 class="fw-bold mb-0">Delete Sessions / Cleanup</h5>
+                <small class="text-muted">Safely remove past V-Class, Test, Quiz, Assignment, or Resource items</small>
+              </div>
+            </div>
+          </div>
+
+          <ul class="nav nav-pills gap-2 mb-3" id="cleanupCategoryTabs" role="tablist">
+            <li class="nav-item" role="presentation">
+              <button class="nav-link active rounded-pill btn-sm px-3" id="cleanup-vclass-tab" data-bs-toggle="pill" data-bs-target="#cleanup-vclass" type="button" role="tab">
+                <i class="fas fa-video me-1"></i>V-Class <span class="badge bg-light text-dark ms-1" id="badgeCount-vclass">{{ cleanup_items.vclass_sessions|length }}</span>
+              </button>
+            </li>
+            <li class="nav-item" role="presentation">
+              <button class="nav-link rounded-pill btn-sm px-3" id="cleanup-tests-tab" data-bs-toggle="pill" data-bs-target="#cleanup-tests" type="button" role="tab">
+                <i class="fas fa-file-signature me-1"></i>Tests <span class="badge bg-light text-dark ms-1" id="badgeCount-tests">{{ cleanup_items.tests|length }}</span>
+              </button>
+            </li>
+            <li class="nav-item" role="presentation">
+              <button class="nav-link rounded-pill btn-sm px-3" id="cleanup-quizzes-tab" data-bs-toggle="pill" data-bs-target="#cleanup-quizzes" type="button" role="tab">
+                <i class="fas fa-circle-question me-1"></i>Quizzes <span class="badge bg-light text-dark ms-1" id="badgeCount-quizzes">{{ cleanup_items.quizzes|length }}</span>
+              </button>
+            </li>
+            <li class="nav-item" role="presentation">
+              <button class="nav-link rounded-pill btn-sm px-3" id="cleanup-assignments-tab" data-bs-toggle="pill" data-bs-target="#cleanup-assignments" type="button" role="tab">
+                <i class="fas fa-clipboard-list me-1"></i>Assignments <span class="badge bg-light text-dark ms-1" id="badgeCount-assignments">{{ cleanup_items.assignments|length }}</span>
+              </button>
+            </li>
+            <li class="nav-item" role="presentation">
+              <button class="nav-link rounded-pill btn-sm px-3" id="cleanup-resources-tab" data-bs-toggle="pill" data-bs-target="#cleanup-resources" type="button" role="tab">
+                <i class="fas fa-folder-open me-1"></i>Resources <span class="badge bg-light text-dark ms-1" id="badgeCount-resources">{{ cleanup_items.resources|length }}</span>
+              </button>
+            </li>
+          </ul>
+
+          <div class="tab-content" id="cleanupCategoryTabContent">
+
+            <!-- 1. V-Class Sessions -->
+            <div class="tab-pane fade show active" id="cleanup-vclass" role="tabpanel">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="form-check">
+                  <input class="form-check-input js-select-all" type="checkbox" id="selectAll-vclass" data-category="vclass">
+                  <label class="form-check-label small fw-semibold" for="selectAll-vclass">Select All V-Class Sessions</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger rounded-pill px-3 js-bulk-delete-btn"
+                        data-category="vclass"
+                        data-endpoint="{{ url_for('api_faculty_cleanup_vclass') }}"
+                        data-confirm="Are you sure you want to delete the selected V-Class session(s)? This will also remove attendance and warning logs.">
+                  <i class="fas fa-trash-can me-1"></i>Delete Selected
+                </button>
+              </div>
+              <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                <table class="table table-hover align-middle small mb-0">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th style="width:32px;"></th>
+                      <th>Title</th>
+                      <th>Class</th>
+                      <th>Date</th>
+                      <th>Status</th>
+                      <th class="text-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-vclass">
+                    {% for vs in cleanup_items.vclass_sessions %}
+                    <tr id="row-vclass-{{ vs.id }}" data-item-id="{{ vs.id }}">
+                      <td><input class="form-check-input js-row-check" type="checkbox" data-category="vclass" value="{{ vs.id }}"></td>
+                      <td>
+                        <div class="fw-semibold">{{ vs.title }}</div>
+                        <small class="text-muted">{{ vs.participant_count }} participant(s)</small>
+                      </td>
+                      <td><span class="badge bg-primary-subtle text-primary font-monospace">{{ vs.class_code }}</span></td>
+                      <td class="text-muted">{{ vs.started_at or '—' }}</td>
+                      <td>
+                        {% if vs.is_live %}
+                        <span class="badge bg-danger rounded-pill">LIVE</span>
+                        {% else %}
+                        <span class="badge bg-secondary-subtle text-secondary rounded-pill">Ended</span>
+                        {% endif %}
+                      </td>
+                      <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-2 js-single-delete-btn"
+                                data-category="vclass"
+                                data-id="{{ vs.id }}"
+                                data-endpoint="{{ url_for('api_faculty_cleanup_vclass') }}"
+                                data-confirm="Are you sure you want to delete this V-Class session (&quot;{{ vs.title|escape }}&quot;)? This will also remove its attendance and warning logs.">
+                          <i class="fas fa-trash"></i>
+                        </button>
+                      </td>
+                    </tr>
+                    {% else %}
+                    <tr class="js-empty-row"><td colspan="6" class="text-center text-muted py-4">No V-Class sessions found.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 2. Test Sessions -->
+            <div class="tab-pane fade" id="cleanup-tests" role="tabpanel">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="form-check">
+                  <input class="form-check-input js-select-all" type="checkbox" id="selectAll-tests" data-category="tests">
+                  <label class="form-check-label small fw-semibold" for="selectAll-tests">Select All Test Sessions</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger rounded-pill px-3 js-bulk-delete-btn"
+                        data-category="tests"
+                        data-endpoint="{{ url_for('api_faculty_cleanup_tests') }}"
+                        data-confirm="Are you sure you want to delete the selected Test session(s)? All test questions, student attempts, answers, and violation logs will be permanently deleted.">
+                  <i class="fas fa-trash-can me-1"></i>Delete Selected
+                </button>
+              </div>
+              <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                <table class="table table-hover align-middle small mb-0">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th style="width:32px;"></th>
+                      <th>Test Title</th>
+                      <th>Class</th>
+                      <th>Due Date</th>
+                      <th>Submissions</th>
+                      <th class="text-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-tests">
+                    {% for t in cleanup_items.tests %}
+                    <tr id="row-tests-{{ t.id }}" data-item-id="{{ t.id }}">
+                      <td><input class="form-check-input js-row-check" type="checkbox" data-category="tests" value="{{ t.id }}"></td>
+                      <td>
+                        <div class="fw-semibold">{{ t.title }}</div>
+                        <small class="text-muted">{{ t.subject or 'General' }} • {{ t.total_marks }} Marks</small>
+                      </td>
+                      <td><span class="badge bg-info-subtle text-info font-monospace">{{ t.class_code }}</span></td>
+                      <td class="text-muted">{{ t.deadline or 'No Deadline' }}</td>
+                      <td><span class="badge bg-secondary-subtle text-secondary rounded-pill">{{ t.submissions_count }}</span></td>
+                      <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-2 js-single-delete-btn"
+                                data-category="tests"
+                                data-id="{{ t.id }}"
+                                data-endpoint="{{ url_for('api_faculty_cleanup_tests') }}"
+                                data-confirm="Are you sure you want to delete test &quot;{{ t.title|escape }}&quot;? This removes all questions, student attempts, and proctoring logs.">
+                          <i class="fas fa-trash"></i>
+                        </button>
+                      </td>
+                    </tr>
+                    {% else %}
+                    <tr class="js-empty-row"><td colspan="6" class="text-center text-muted py-4">No tests created yet.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 3. Quiz Sessions -->
+            <div class="tab-pane fade" id="cleanup-quizzes" role="tabpanel">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="form-check">
+                  <input class="form-check-input js-select-all" type="checkbox" id="selectAll-quizzes" data-category="quizzes">
+                  <label class="form-check-label small fw-semibold" for="selectAll-quizzes">Select All Quizzes</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger rounded-pill px-3 js-bulk-delete-btn"
+                        data-category="quizzes"
+                        data-endpoint="{{ url_for('api_faculty_cleanup_quizzes') }}"
+                        data-confirm="Are you sure you want to delete the selected Quiz session(s)? All student quiz submissions will also be removed.">
+                  <i class="fas fa-trash-can me-1"></i>Delete Selected
+                </button>
+              </div>
+              <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                <table class="table table-hover align-middle small mb-0">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th style="width:32px;"></th>
+                      <th>Quiz Title</th>
+                      <th>Class</th>
+                      <th>Status</th>
+                      <th>Submissions</th>
+                      <th class="text-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-quizzes">
+                    {% for q in cleanup_items.quizzes %}
+                    <tr id="row-quizzes-{{ q.id }}" data-item-id="{{ q.id }}">
+                      <td><input class="form-check-input js-row-check" type="checkbox" data-category="quizzes" value="{{ q.id }}"></td>
+                      <td>
+                        <div class="fw-semibold">{{ q.title }}</div>
+                        <small class="text-muted">{{ q.subject or 'General' }} • {{ q.created_at or '' }}</small>
+                      </td>
+                      <td><span class="badge bg-primary-subtle text-primary font-monospace">{{ q.class_code }}</span></td>
+                      <td><span class="badge bg-secondary-subtle text-secondary text-capitalize">{{ q.status }}</span></td>
+                      <td><span class="badge bg-secondary-subtle text-secondary rounded-pill">{{ q.submissions_count }}</span></td>
+                      <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-2 js-single-delete-btn"
+                                data-category="quizzes"
+                                data-id="{{ q.id }}"
+                                data-endpoint="{{ url_for('api_faculty_cleanup_quizzes') }}"
+                                data-confirm="Are you sure you want to delete quiz &quot;{{ q.title|escape }}&quot; and all its student submissions?">
+                          <i class="fas fa-trash"></i>
+                        </button>
+                      </td>
+                    </tr>
+                    {% else %}
+                    <tr class="js-empty-row"><td colspan="6" class="text-center text-muted py-4">No quizzes created yet.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 4. Assignments -->
+            <div class="tab-pane fade" id="cleanup-assignments" role="tabpanel">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="form-check">
+                  <input class="form-check-input js-select-all" type="checkbox" id="selectAll-assignments" data-category="assignments">
+                  <label class="form-check-label small fw-semibold" for="selectAll-assignments">Select All Assignments</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger rounded-pill px-3 js-bulk-delete-btn"
+                        data-category="assignments"
+                        data-endpoint="{{ url_for('api_faculty_cleanup_assignments') }}"
+                        data-confirm="Delete selected assignments and their submitted student files from disk?">
+                  <i class="fas fa-trash-can me-1"></i>Delete Selected
+                </button>
+              </div>
+              <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                <table class="table table-hover align-middle small mb-0">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th style="width:32px;"></th>
+                      <th>Task / Student</th>
+                      <th>Class</th>
+                      <th>Deadline</th>
+                      <th class="text-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-assignments">
+                    {% for a in cleanup_items.assignments %}
+                    <tr id="row-assignments-{{ a.id }}" data-item-id="{{ a.id }}">
+                      <td><input class="form-check-input js-row-check" type="checkbox" data-category="assignments" value="{{ a.id }}"></td>
+                      <td>
+                        <div class="fw-semibold">{{ a.task_name }}</div>
+                        <small class="text-muted">{{ a.student_name }} • {{ a.submissions_count }} submission(s)</small>
+                      </td>
+                      <td><span class="badge bg-primary-subtle text-primary font-monospace">{{ a.class_code }}</span></td>
+                      <td class="text-muted">{{ a.deadline }}</td>
+                      <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-2 js-single-delete-btn"
+                                data-category="assignments"
+                                data-id="{{ a.id }}"
+                                data-endpoint="{{ url_for('api_faculty_cleanup_assignments') }}"
+                                data-confirm="Delete assignment &quot;{{ a.task_name|escape }}&quot; for {{ a.student_name|escape }} and any uploaded submissions?">
+                          <i class="fas fa-trash"></i>
+                        </button>
+                      </td>
+                    </tr>
+                    {% else %}
+                    <tr class="js-empty-row"><td colspan="5" class="text-center text-muted py-4">No assignments found.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- 5. Resources & Notes -->
+            <div class="tab-pane fade" id="cleanup-resources" role="tabpanel">
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="form-check">
+                  <input class="form-check-input js-select-all" type="checkbox" id="selectAll-resources" data-category="resources">
+                  <label class="form-check-label small fw-semibold" for="selectAll-resources">Select All Resources</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-danger rounded-pill px-3 js-bulk-delete-btn"
+                        data-category="resources"
+                        data-endpoint="{{ url_for('api_faculty_cleanup_resources') }}"
+                        data-confirm="Delete selected resources and remove their uploaded files from disk?">
+                  <i class="fas fa-trash-can me-1"></i>Delete Selected
+                </button>
+              </div>
+              <div class="table-responsive" style="max-height: 460px; overflow-y: auto;">
+                <table class="table table-hover align-middle small mb-0">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th style="width:32px;"></th>
+                      <th>Resource</th>
+                      <th>Class</th>
+                      <th>Uploaded</th>
+                      <th class="text-end">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tbody-resources">
+                    {% for r in cleanup_items.resources %}
+                    <tr id="row-resources-{{ r.id }}" data-item-id="{{ r.id }}">
+                      <td><input class="form-check-input js-row-check" type="checkbox" data-category="resources" value="{{ r.id }}"></td>
+                      <td>
+                        <div class="fw-semibold">{{ r.title }}</div>
+                        <small class="text-muted">{{ r.resource_type|upper }}{% if r.file_name %} • {{ r.file_name }}{% endif %}</small>
+                      </td>
+                      <td><span class="badge bg-primary-subtle text-primary font-monospace">{{ r.class_code }}</span></td>
+                      <td class="text-muted">{{ r.created_at or '—' }}</td>
+                      <td class="text-end">
+                        <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-2 js-single-delete-btn"
+                                data-category="resources"
+                                data-id="{{ r.id }}"
+                                data-endpoint="{{ url_for('api_faculty_cleanup_resources') }}"
+                                data-confirm="Delete uploaded resource &quot;{{ r.title|escape }}&quot; and remove its file from disk?">
+                          <i class="fas fa-trash"></i>
+                        </button>
+                      </td>
+                    </tr>
+                    {% else %}
+                    <tr class="js-empty-row"><td colspan="5" class="text-center text-muted py-4">No resources uploaded yet.</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% else %}
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- STUDENT SETTINGS                                                       -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <div class="row g-4">
+
+    <!-- Left Column: Profile + Password + Study Routine -->
+    <div class="col-lg-6">
+      <div class="card shadow-sm border-0 rounded-4 mb-4">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <div class="stat-icon-badge icon-blue" style="width:38px;height:38px;font-size:1rem;">
+              <i class="fas fa-user-pen"></i>
+            </div>
+            <div>
+              <h5 class="fw-bold mb-0">Profile Details</h5>
+              <small class="text-muted">Update your student display name and email</small>
+            </div>
+          </div>
+
+          <form method="POST" action="{{ url_for('settings') }}">
+            <input type="hidden" name="action" value="update_profile" />
+            <div class="mb-3">
+              <label for="studentProfileName" class="form-label fw-semibold small">Full Name</label>
+              <input type="text" id="studentProfileName" name="name" class="form-control" value="{{ user_profile.name }}" required />
+            </div>
+            <div class="mb-3">
+              <label for="studentProfileEmail" class="form-label fw-semibold small">Email Address</label>
+              <input type="email" id="studentProfileEmail" name="email" class="form-control" value="{{ user_profile.email }}" required />
+            </div>
+            <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold">
+              <i class="fas fa-save me-1"></i> Update Profile
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card shadow-sm border-0 rounded-4 mb-4">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <div class="stat-icon-badge icon-amber" style="width:38px;height:38px;font-size:1rem;">
+              <i class="fas fa-key"></i>
+            </div>
+            <div>
+              <h5 class="fw-bold mb-0">Change Password</h5>
+              <small class="text-muted">Keep your student account secure</small>
+            </div>
+          </div>
+
+          <form method="POST" action="{{ url_for('settings') }}">
+            <input type="hidden" name="action" value="change_password" />
+            <div class="mb-3">
+              <label for="current_password" class="form-label fw-semibold small">Current Password</label>
+              <input type="password" id="current_password" name="current_password" class="form-control" required />
+            </div>
+            <div class="row g-3 mb-3">
+              <div class="col-md-6">
+                <label for="new_password" class="form-label fw-semibold small">New Password</label>
+                <input type="password" id="new_password" name="new_password" class="form-control" minlength="6" required />
+              </div>
+              <div class="col-md-6">
+                <label for="confirm_password" class="form-label fw-semibold small">Confirm Password</label>
+                <input type="password" id="confirm_password" name="confirm_password" class="form-control" minlength="6" required />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-warning rounded-pill px-4 fw-semibold">
+              <i class="fas fa-lock me-1"></i> Update Password
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card shadow-sm border-0 rounded-4">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <div class="stat-icon-badge icon-purple" style="width:38px;height:38px;font-size:1rem;">
+              <i class="fas fa-clock"></i>
+            </div>
+            <div>
+              <h5 class="fw-bold mb-0">Daily Schedule &amp; Timers</h5>
+              <small class="text-muted">Planner study limits and Pomodoro intervals</small>
+            </div>
+          </div>
+
+          <form method="POST" action="{{ url_for('settings') }}">
+            <input type="hidden" name="action" value="timers" />
+            <div class="mb-3">
+              <label for="daily_limit" class="form-label fw-semibold">Daily Study Hours Cap</label>
+              <div class="input-group">
+                <input type="number" step="0.5" min="0" class="form-control" id="daily_limit" name="daily_limit" value="{{ daily_limit }}" required />
+                <span class="input-group-text">Hours / day</span>
+              </div>
+            </div>
+            <div class="row g-3 mb-3">
+              <div class="col-6">
+                <label for="focus_minutes" class="form-label fw-semibold small">Focus Session</label>
+                <div class="input-group input-group-sm">
+                  <input type="number" min="1" class="form-control" id="focus_minutes" name="focus_minutes" value="{{ timer_focus|default(25) }}" required />
+                  <span class="input-group-text">min</span>
+                </div>
+              </div>
+              <div class="col-6">
+                <label for="short_minutes" class="form-label fw-semibold small">Short Break</label>
+                <div class="input-group input-group-sm">
+                  <input type="number" min="1" class="form-control" id="short_minutes" name="short_minutes" value="{{ timer_short|default(5) }}" required />
+                  <span class="input-group-text">min</span>
+                </div>
+              </div>
+              <div class="col-6">
+                <label for="long_minutes" class="form-label fw-semibold small">Long Break</label>
+                <div class="input-group input-group-sm">
+                  <input type="number" min="1" class="form-control" id="long_minutes" name="long_minutes" value="{{ timer_long|default(15) }}" required />
+                  <span class="input-group-text">min</span>
+                </div>
+              </div>
+              <div class="col-6">
+                <label for="sessions_before_long" class="form-label fw-semibold small">Sessions / Long Break</label>
+                <div class="input-group input-group-sm">
+                  <input type="number" min="1" class="form-control" id="sessions_before_long" name="sessions_before_long" value="{{ timer_sessions_before_long|default(4) }}" required />
+                  <span class="input-group-text">sets</span>
+                </div>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold">
+              <i class="fas fa-floppy-disk me-1"></i> Save Timers
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Notification Preferences + Leave Classroom -->
+    <div class="col-lg-6">
+      <div class="card shadow-sm border-0 rounded-4 mb-4">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <div class="stat-icon-badge icon-green" style="width:38px;height:38px;font-size:1rem;">
+              <i class="fas fa-bell"></i>
+            </div>
+            <div>
+              <h5 class="fw-bold mb-0">Notification Preferences</h5>
+              <small class="text-muted">Choose which real-time alerts appear in your bell menu</small>
+            </div>
+          </div>
+
+          <form method="POST" action="{{ url_for('settings') }}">
+            <input type="hidden" name="action" value="notifications" />
+            <div class="list-group list-group-flush mb-3">
+              <label class="list-group-item px-0 py-3 d-flex justify-content-between align-items-center">
+                <div>
+                  <div class="fw-semibold">V-Class Live Alerts</div>
+                  <small class="text-muted">Notify when a professor starts a live virtual classroom</small>
+                </div>
+                <div class="form-check form-switch mb-0">
+                  <input class="form-check-input" type="checkbox" role="switch" id="notifVclass" name="notif_vclass" value="1" {% if notif_prefs.notif_vclass %}checked{% endif %}>
+                </div>
+              </label>
+
+              <label class="list-group-item px-0 py-3 d-flex justify-content-between align-items-center">
+                <div>
+                  <div class="fw-semibold">New Assignment &amp; Test Alerts</div>
+                  <small class="text-muted">Receive alerts for new tasks, quizzes, proctored tests, and results</small>
+                </div>
+                <div class="form-check form-switch mb-0">
+                  <input class="form-check-input" type="checkbox" role="switch" id="notifAssignTests" name="notif_assignments_tests" value="1" {% if notif_prefs.notif_assignments_tests %}checked{% endif %}>
+                </div>
+              </label>
+
+              <label class="list-group-item px-0 py-3 d-flex justify-content-between align-items-center">
+                <div>
+                  <div class="fw-semibold">Daily Streak Reminders</div>
+                  <small class="text-muted">Keep daily streak reminder prompts enabled on your study portal</small>
+                </div>
+                <div class="form-check form-switch mb-0">
+                  <input class="form-check-input" type="checkbox" role="switch" id="notifStreak" name="notif_streak" value="1" {% if notif_prefs.notif_streak %}checked{% endif %}>
+                </div>
+              </label>
+            </div>
+            <button type="submit" class="btn btn-success rounded-pill px-4 fw-semibold">
+              <i class="fas fa-check me-1"></i> Save Alert Preferences
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Leave Classroom Section -->
+      <div class="card shadow-sm border-0 rounded-4">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center justify-content-between mb-3">
+            <div class="d-flex align-items-center gap-2">
+              <div class="stat-icon-badge" style="width:38px;height:38px;font-size:1rem;background:rgba(239,68,68,0.12);color:#ef4444;">
+                <i class="fas fa-right-from-bracket"></i>
+              </div>
+              <div>
+                <h5 class="fw-bold mb-0">Leave Classroom</h5>
+                <small class="text-muted">Unenroll from a classroom you no longer attend</small>
+              </div>
+            </div>
+            <span class="badge bg-primary-subtle text-primary rounded-pill px-3 py-1" id="enrolledClassCountBadge">
+              {{ enrolled_classrooms|length }} Enrolled
+            </span>
+          </div>
+
+          {% if enrolled_classrooms %}
+          <div class="list-group list-group-flush" id="studentEnrolledList">
+            {% for ec in enrolled_classrooms %}
+            <div class="list-group-item px-0 py-3 d-flex flex-wrap justify-content-between align-items-center gap-2" id="enrolledRow-{{ ec.id }}">
+              <div>
+                <div class="fw-semibold">{{ ec.class_name }}</div>
+                <small class="text-muted">
+                  Code: <span class="badge bg-light text-dark border font-monospace">{{ ec.class_code }}</span>
+                  • Prof. {{ ec.faculty_name }}
+                </small>
+              </div>
+              <button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-3 js-leave-class-btn"
+                      data-class-id="{{ ec.id }}"
+                      data-endpoint="{{ url_for('student_leave_classroom', class_id=ec.id) }}"
+                      data-confirm="Are you sure you want to leave {{ ec.class_name|escape }} ({{ ec.class_code }})?">
+                <i class="fas fa-sign-out-alt me-1"></i>Leave
+              </button>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="text-center py-4 text-muted small">
+            <i class="fas fa-chalkboard fa-2x mb-2 opacity-50"></i>
+            <p class="mb-2">You are not enrolled in any classrooms.</p>
+            <a href="{{ url_for('classrooms') }}" class="btn btn-sm btn-outline-primary rounded-pill px-3">Join a Classroom</a>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+  </div>
+  {% endif %}
+</div>
+
+<!-- Shared Safety Confirmation Modal -->
+<div class="modal fade" id="confirmCleanupModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow-lg rounded-4">
+      <div class="modal-header border-0 pb-0">
+        <h5 class="modal-title fw-bold text-danger">
+          <i class="fas fa-triangle-exclamation me-2"></i>Confirm Action
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body py-3">
+        <p class="mb-0" id="confirmCleanupModalMessage">Are you sure you want to proceed?</p>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="button" class="btn btn-light rounded-pill px-3" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-danger rounded-pill px-4 fw-semibold" id="confirmCleanupModalBtn">
+          Yes, Continue
+        </button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -261,7 +801,7 @@ function confirmDeleteClassroom(form) {
   const typed = (form.confirm_name && form.confirm_name.value || '').trim();
   const expected = (form.dataset && form.dataset.expected) ? form.dataset.expected.trim() : '';
   if (!expected) {
-    return confirm('Delete this classroom and ALL its study materials, assignments, and messages? This action cannot be undone.');
+    return confirm('Delete this classroom and ALL its data? This action cannot be undone.');
   }
   if (typed !== expected) {
     alert('Classroom name does not match. Please type the classroom name exactly to confirm deletion.');
@@ -269,5 +809,165 @@ function confirmDeleteClassroom(form) {
   }
   return confirm('Delete this classroom and ALL its data? This action cannot be undone.');
 }
+
+document.addEventListener('DOMContentLoaded', function () {
+  const modalEl = document.getElementById('confirmCleanupModal');
+  const modalMsg = document.getElementById('confirmCleanupModalMessage');
+  const modalBtn = document.getElementById('confirmCleanupModalBtn');
+  const toastContainer = document.getElementById('settingsToastContainer');
+  const bsModal = modalEl ? new bootstrap.Modal(modalEl) : null;
+  let pendingAction = null;
+
+  function showToast(message, variant = 'success') {
+    if (!toastContainer) return;
+    const toastEl = document.createElement('div');
+    toastEl.className = `toast align-items-center text-bg-${variant} border-0 shadow`;
+    toastEl.setAttribute('role', 'alert');
+    toastEl.innerHTML = `
+      <div class="d-flex">
+        <div class="toast-body fw-semibold">${message}</div>
+        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+      </div>`;
+    toastContainer.appendChild(toastEl);
+    const toast = new bootstrap.Toast(toastEl, { delay: 3500 });
+    toastEl.addEventListener('hidden.bs.toast', () => toastEl.remove());
+    toast.show();
+  }
+
+  function updateCategoryBadge(category) {
+    const tbody = document.getElementById('tbody-' + category);
+    const badge = document.getElementById('badgeCount-' + category);
+    if (!tbody || !badge) return;
+    const remaining = tbody.querySelectorAll('tr[data-item-id]').length;
+    badge.textContent = remaining;
+    if (remaining === 0 && !tbody.querySelector('.js-empty-row')) {
+      tbody.innerHTML = '<tr class="js-empty-row"><td colspan="6" class="text-center text-muted py-4">No items remaining in this category.</td></tr>';
+    }
+  }
+
+  document.querySelectorAll('.js-select-all').forEach((master) => {
+    master.addEventListener('change', () => {
+      const cat = master.dataset.category;
+      document.querySelectorAll(`.js-row-check[data-category="${cat}"]`).forEach((cb) => {
+        cb.checked = master.checked;
+      });
+    });
+  });
+
+  document.querySelectorAll('.js-single-delete-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const category = btn.dataset.category;
+      const itemId = Number(btn.dataset.id);
+      const endpoint = btn.dataset.endpoint;
+      const message = btn.dataset.confirm || 'Are you sure you want to delete this item?';
+      pendingAction = async () => {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: [itemId] }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'ok') {
+          showToast(data.message || 'Delete failed.', 'danger');
+          return;
+        }
+        (data.deleted_ids || [itemId]).forEach((did) => {
+          const row = document.getElementById(`row-${category}-${did}`);
+          if (row) row.remove();
+        });
+        updateCategoryBadge(category);
+        showToast(data.message || 'Item deleted cleanly.', 'success');
+      };
+      if (modalMsg && bsModal) {
+        modalMsg.textContent = message;
+        bsModal.show();
+      }
+    });
+  });
+
+  document.querySelectorAll('.js-bulk-delete-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const category = btn.dataset.category;
+      const endpoint = btn.dataset.endpoint;
+      const checked = Array.from(document.querySelectorAll(`.js-row-check[data-category="${category}"]:checked`)).map((cb) => Number(cb.value));
+      if (!checked.length) {
+        showToast('Please select at least one item to delete.', 'warning');
+        return;
+      }
+      const message = btn.dataset.confirm || `Delete ${checked.length} selected item(s)?`;
+      pendingAction = async () => {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: checked }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'ok') {
+          showToast(data.message || 'Bulk delete failed.', 'danger');
+          return;
+        }
+        (data.deleted_ids || checked).forEach((did) => {
+          const row = document.getElementById(`row-${category}-${did}`);
+          if (row) row.remove();
+        });
+        const master = document.getElementById('selectAll-' + category);
+        if (master) master.checked = false;
+        updateCategoryBadge(category);
+        showToast(data.message || 'Selected items deleted cleanly.', 'success');
+      };
+      if (modalMsg && bsModal) {
+        modalMsg.textContent = `${message} (${checked.length} selected)`;
+        bsModal.show();
+      }
+    });
+  });
+
+  document.querySelectorAll('.js-leave-class-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const classId = btn.dataset.classId;
+      const endpoint = btn.dataset.endpoint;
+      const message = btn.dataset.confirm || 'Are you sure you want to leave this classroom?';
+      pendingAction = async () => {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ class_id: Number(classId) }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'ok') {
+          showToast(data.message || 'Could not leave classroom.', 'danger');
+          return;
+        }
+        const row = document.getElementById('enrolledRow-' + classId);
+        if (row) row.remove();
+        const badge = document.getElementById('enrolledClassCountBadge');
+        const list = document.getElementById('studentEnrolledList');
+        if (badge && list) {
+          const count = list.querySelectorAll('.list-group-item').length;
+          badge.textContent = `${count} Enrolled`;
+        }
+        showToast(data.message || 'Left classroom.', 'info');
+      };
+      if (modalMsg && bsModal) {
+        modalMsg.textContent = message;
+        bsModal.show();
+      }
+    });
+  });
+
+  if (modalBtn) {
+    modalBtn.addEventListener('click', async () => {
+      if (!pendingAction) return;
+      modalBtn.disabled = true;
+      try {
+        await pendingAction();
+      } finally {
+        modalBtn.disabled = false;
+        pendingAction = null;
+        if (bsModal) bsModal.hide();
+      }
+    });
+  }
+});
 </script>
 {% endblock %}

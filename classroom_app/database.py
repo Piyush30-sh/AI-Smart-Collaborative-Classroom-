@@ -525,6 +525,9 @@ def init_db() -> None:
         ("last_activity_date", "TEXT DEFAULT ''"),
         ("streak_broken_alert", "INTEGER DEFAULT 0"),
         ("previous_streak", "INTEGER DEFAULT 0"),
+        ("notif_vclass", "INTEGER DEFAULT 1"),
+        ("notif_assignments_tests", "INTEGER DEFAULT 1"),
+        ("notif_streak", "INTEGER DEFAULT 1"),
     ):
         _ensure_column(conn, "users", col, definition)
 

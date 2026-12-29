@@ -68,6 +68,17 @@ def api_notifications():
     today_str = today.strftime("%Y-%m-%d")
 
     try:
+        pref_row = conn.execute(
+            "SELECT COALESCE(notif_vclass, 1) AS nv, COALESCE(notif_assignments_tests, 1) AS na, COALESCE(notif_streak, 1) AS ns FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        notif_vclass_on = bool(int(pref_row["nv"])) if pref_row else True
+        notif_assign_test_on = bool(int(pref_row["na"])) if pref_row else True
+    except Exception:
+        notif_vclass_on = True
+        notif_assign_test_on = True
+
+    try:
         if user_type == "faculty":
             recent_subs = conn.execute(
                 """SELECT sub.id, sub.submitted_at, sub.file_name, u.name as student_name,
@@ -189,55 +200,57 @@ def api_notifications():
 
         else:
             # -2. Live V-Class notifications from notifications table
-            try:
-                vclass_notifs = conn.execute(
-                    """SELECT n.id, n.title, n.message, n.link_url, n.created_at, vs.is_live
-                       FROM notifications n
-                       LEFT JOIN vclass_sessions vs ON vs.id = n.reference_id
-                       WHERE n.user_id = ? AND n.notif_type = 'vclass' AND n.is_read = 0
-                         AND (vs.id IS NULL OR vs.is_live = 1)
-                       ORDER BY n.id DESC LIMIT 5""",
-                    (uid,),
-                ).fetchall()
-                for vn in vclass_notifs:
-                    notifications.append({
-                        "id": f"vclassnotif-{vn['id']}",
-                        "type": "vclass",
-                        "icon": "fas fa-video text-danger",
-                        "title": vn["title"],
-                        "text": vn["message"],
-                        "time": vn["created_at"] or "Live Now",
-                        "url": vn["link_url"] or url_for("vclass_hub"),
-                    })
-            except Exception:
-                pass
+            if notif_vclass_on:
+                try:
+                    vclass_notifs = conn.execute(
+                        """SELECT n.id, n.title, n.message, n.link_url, n.created_at, vs.is_live
+                           FROM notifications n
+                           JOIN vclass_sessions vs ON vs.id = n.reference_id
+                           WHERE n.user_id = ? AND n.notif_type = 'vclass' AND n.is_read = 0
+                             AND vs.is_live = 1
+                           ORDER BY n.id DESC LIMIT 5""",
+                        (uid,),
+                    ).fetchall()
+                    for vn in vclass_notifs:
+                        notifications.append({
+                            "id": f"vclassnotif-{vn['id']}",
+                            "type": "vclass",
+                            "icon": "fas fa-video text-danger",
+                            "title": vn["title"],
+                            "text": vn["message"],
+                            "time": vn["created_at"] or "Live Now",
+                            "url": vn["link_url"] or url_for("vclass_hub"),
+                        })
+                except Exception:
+                    pass
 
-            try:
-                st_tests = fetch_student_tests_for_user(conn, uid)
-                for st in st_tests[:4]:
-                    if st["resolved_status"] == TEST_STATUS_ACTIVE:
-                        notifications.append({
-                            "id": f"testactive-{st['id']}",
-                            "type": "test",
-                            "icon": "fas fa-laptop-code text-primary",
-                            "title": f"Proctored Test Active: {st['title']}",
-                            "text": f"{st['faculty_name']} • {st['duration_minutes']} mins • {st['total_marks']} marks. Click to open Tests.",
-                            "time": st["start_display"] or "Active Now",
-                            "url": url_for("tests_hub"),
-                        })
-                    elif st["results_available"] and st.get("attempt"):
-                        att = st["attempt"]
-                        notifications.append({
-                            "id": f"testres-{st['id']}-{att['id']}",
-                            "type": "test_result",
-                            "icon": "fas fa-award text-success",
-                            "title": f"Test Results Published: {st['title']}",
-                            "text": f"Score: {att['total_score']}/{att['max_marks']}. Click to view feedback.",
-                            "time": att.get("evaluated_at") or "Published",
-                            "url": url_for("student_test_result", test_id=st["id"]),
-                        })
-            except Exception:
-                pass
+            if notif_assign_test_on:
+                try:
+                    st_tests = fetch_student_tests_for_user(conn, uid)
+                    for st in st_tests[:4]:
+                        if st["resolved_status"] == TEST_STATUS_ACTIVE:
+                            notifications.append({
+                                "id": f"testactive-{st['id']}",
+                                "type": "test",
+                                "icon": "fas fa-laptop-code text-primary",
+                                "title": f"Proctored Test Active: {st['title']}",
+                                "text": f"{st['faculty_name']} • {st['duration_minutes']} mins • {st['total_marks']} marks. Click to open Tests.",
+                                "time": st["start_display"] or "Active Now",
+                                "url": url_for("tests_hub"),
+                            })
+                        elif st["results_available"] and st.get("attempt"):
+                            att = st["attempt"]
+                            notifications.append({
+                                "id": f"testres-{st['id']}-{att['id']}",
+                                "type": "test_result",
+                                "icon": "fas fa-award text-success",
+                                "title": f"Test Results Published: {st['title']}",
+                                "text": f"Score: {att['total_score']}/{att['max_marks']}. Click to view feedback.",
+                                "time": att.get("evaluated_at") or "Published",
+                                "url": url_for("student_test_result", test_id=st["id"]),
+                            })
+                except Exception:
+                    pass
 
             active_quizzes = conn.execute(
                 """SELECT q.id, q.title, q.subject, q.duration_minutes, q.started_at, q.created_at,
@@ -257,7 +270,7 @@ def api_notifications():
                      )
                    ORDER BY q.id DESC LIMIT 4""",
                 (uid, uid),
-            ).fetchall()
+            ).fetchall() if notif_assign_test_on else []
             for aq in active_quizzes:
                 target_title = f"Live Quiz: {aq['title']}"
                 dur_txt = f"{aq['duration_minutes']}m • " if aq["duration_minutes"] else ""
@@ -303,7 +316,7 @@ def api_notifications():
                    WHERE ca.student_id = ?
                    ORDER BY ca.id DESC LIMIT 6""",
                 (uid,),
-            ).fetchall()
+            ).fetchall() if notif_assign_test_on else []
             for t in recent_tasks:
                 notifications.append({
                     "id": f"cassign-{t['id']}",

@@ -8,6 +8,7 @@ from classroom_app.routes import (
     planner,
     quizzes,
     revision_notes,
+    settings,
     students,
     tests,
     vclass,
@@ -24,6 +25,7 @@ ALL_ROUTERS = (
     tests.router,
     vclass.router,
     notifications.router,
+    settings.router,
 )
 
 

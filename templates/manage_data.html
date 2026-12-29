@@ -1,106 +1,400 @@
 {% extends "base.html" %}
-{% block title %}Manage Data — AI Study Planner{% endblock %}
+{% block title %}Manage Data — AI SmartClass{% endblock %}
 
 {% block content %}
 <div class="container-fluid px-4 py-4">
 
-  <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-    <h4 class="fw-bold mb-0">
-      <i class="fas fa-database me-2 text-primary"></i>Manage Data
-    </h4>
-    <div class="small text-muted">Control and clean your study data safely</div>
+  <!-- Hero Banner -->
+  <div class="faculty-header d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+    <div class="position-relative" style="z-index: 1;">
+      <div class="d-inline-flex align-items-center gap-2 mb-2 fw-bold text-uppercase"
+        style="font-size: 0.78rem; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.9); line-height: 1;">
+        <i class="fas fa-database" style="font-size: 0.85rem; opacity: 0.95;"></i>
+        <span>{% if user_type == 'faculty' %}Classroom Data Control{% else %}Personal Study Data{% endif %}</span>
+      </div>
+      <h1 class="h2 fw-bold text-white mb-1">Manage &amp; Export Data</h1>
+      <p class="mb-0 text-white-50">
+        {% if user_type == 'faculty' %}
+        Inspect live batch counts, export full classroom records (Excel/CSV), bulk clear categories, or reset a classroom safely.
+        {% else %}
+        View your learning history, download JSON/CSV/ZIP exports, and manage personal study records.
+        {% endif %}
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
+      <a href="{{ url_for('settings') }}" class="btn quick-action-btn">
+        <i class="fas fa-cog"></i> Settings
+      </a>
+      <a href="{{ url_for('faculty_dashboard' if user_type == 'faculty' else 'dashboard') }}" class="btn quick-action-btn">
+        <i class="fas fa-home"></i> Dashboard
+      </a>
+    </div>
   </div>
 
+  {% if user_type == 'faculty' %}
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- FACULTY MANAGE DATA: FULL CLASSROOM CONTROL                            -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <div class="card border-0 shadow-sm rounded-4 mb-4">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div>
+          <h5 class="fw-bold mb-1"><i class="fas fa-filter text-primary me-2"></i>Select Classroom / Batch</h5>
+          <small class="text-muted">All counts, exports, and bulk actions below apply to the chosen classroom.</small>
+        </div>
+        {% if created_classrooms %}
+        <form method="GET" action="{{ url_for('manage_data') }}" class="d-flex align-items-center gap-2">
+          <select name="classroom_id" class="form-select fw-semibold" style="min-width: 260px;" onchange="this.form.submit()">
+            {% for c in created_classrooms %}
+            <option value="{{ c.id }}" {% if c.id == selected_classroom_id %}selected{% endif %}>
+              [{{ c.class_code }}] {{ c.class_name }}
+            </option>
+            {% endfor %}
+          </select>
+          <noscript><button type="submit" class="btn btn-primary btn-sm rounded-pill">Load</button></noscript>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% if overview %}
+  {% set cls = overview.classroom %}
+  {% set cdata = overview.counts %}
+
+  <!-- 6 Overview Cards -->
   <div class="row g-3 mb-4">
-    <div class="col-6 col-md-2">
-      <div class="card border-0 shadow-sm text-center h-100">
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
+        <div class="card-body py-3">
+          <div class="h3 fw-bold text-primary mb-0">{{ cdata.students }}</div>
+          <small class="text-muted fw-semibold">Total Students</small>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
+        <div class="card-body py-3">
+          <div class="h3 fw-bold text-warning mb-0">{{ cdata.assignments }}</div>
+          <small class="text-muted fw-semibold">Assignments</small>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
+        <div class="card-body py-3">
+          <div class="h3 fw-bold text-info mb-0">{{ cdata.resources }}</div>
+          <small class="text-muted fw-semibold">Notes / Resources</small>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
+        <div class="card-body py-3">
+          <div class="h3 fw-bold text-success mb-0">{{ cdata.tests }}</div>
+          <small class="text-muted fw-semibold">Tests</small>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
+        <div class="card-body py-3">
+          <div class="h3 fw-bold text-secondary mb-0">{{ cdata.quizzes }}</div>
+          <small class="text-muted fw-semibold">Quizzes</small>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
+        <div class="card-body py-3">
+          <div class="h3 fw-bold text-danger mb-0">{{ cdata.vclass_sessions }}</div>
+          <small class="text-muted fw-semibold">V-Class Sessions</small>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-4 mb-4">
+    <!-- Export Classroom Data -->
+    <div class="col-lg-5">
+      <div class="card border-0 shadow-sm rounded-4 h-100">
+        <div class="card-body p-4 d-flex flex-column justify-content-between">
+          <div>
+            <div class="d-flex align-items-center gap-2 mb-2">
+              <div class="stat-icon-badge icon-green" style="width:40px;height:40px;font-size:1.05rem;">
+                <i class="fas fa-file-export"></i>
+              </div>
+              <div>
+                <h5 class="fw-bold mb-0">Export Classroom Data</h5>
+                <small class="text-muted">{{ cls.class_name }} (<span class="font-monospace">{{ cls.class_code }}</span>)</small>
+              </div>
+            </div>
+            <p class="small text-muted mb-4">
+              Download enrolled students, V-Class attendance logs, proctored test scores, quiz scores, and assignment submission statuses.
+            </p>
+          </div>
+          <div class="d-grid gap-2">
+            <a href="{{ url_for('faculty_manage_data_export', class_id=cls.id, format='xlsx') }}"
+               class="btn btn-success rounded-pill fw-semibold">
+              <i class="fas fa-file-excel me-2"></i>Export Excel Workbook (.xlsx)
+            </a>
+            <a href="{{ url_for('faculty_manage_data_export', class_id=cls.id, format='csv') }}"
+               class="btn btn-outline-primary rounded-pill fw-semibold">
+              <i class="fas fa-file-csv me-2"></i>Export CSV Report (.csv)
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bulk Clear Data (by Category) -->
+    <div class="col-lg-7">
+      <div class="card border-0 shadow-sm rounded-4 h-100">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <div class="stat-icon-badge icon-amber" style="width:40px;height:40px;font-size:1.05rem;">
+              <i class="fas fa-broom"></i>
+            </div>
+            <div>
+              <h5 class="fw-bold mb-0">Bulk Clear Data (by Category)</h5>
+              <small class="text-muted">Select categories to clear for {{ cls.class_code }} without deleting the classroom</small>
+            </div>
+          </div>
+
+          <form method="POST" action="{{ url_for('faculty_manage_data_clear', class_id=cls.id) }}" id="bulkClearClassroomForm" class="mt-3">
+            <div class="list-group list-group-flush mb-3">
+              <label class="list-group-item px-0 py-2 d-flex justify-content-between align-items-center">
+                <div class="form-check mb-0">
+                  <input class="form-check-input js-clear-cat" type="checkbox" name="categories" value="vclass" id="catVclass">
+                  <span class="fw-semibold">Clear all V-Class logs &amp; sessions</span>
+                  <div class="small text-muted">Removes V-Class sessions, attendance logs, warnings, and V-Class alerts ({{ cdata.vclass_sessions }})</div>
+                </div>
+                <button type="submit" name="category" value="vclass" class="btn btn-sm btn-outline-danger rounded-pill px-3"
+                        onclick="return confirm('Clear ALL V-Class logs and sessions for {{ cls.class_code }}?');">
+                  Clear
+                </button>
+              </label>
+
+              <label class="list-group-item px-0 py-2 d-flex justify-content-between align-items-center">
+                <div class="form-check mb-0">
+                  <input class="form-check-input js-clear-cat" type="checkbox" name="categories" value="quizzes" id="catQuizzes">
+                  <span class="fw-semibold">Clear all past Quizzes</span>
+                  <div class="small text-muted">Removes classroom quizzes and student quiz submissions ({{ cdata.quizzes }})</div>
+                </div>
+                <button type="submit" name="category" value="quizzes" class="btn btn-sm btn-outline-danger rounded-pill px-3"
+                        onclick="return confirm('Clear ALL quizzes and quiz submissions for {{ cls.class_code }}?');">
+                  Clear
+                </button>
+              </label>
+
+              <label class="list-group-item px-0 py-2 d-flex justify-content-between align-items-center">
+                <div class="form-check mb-0">
+                  <input class="form-check-input js-clear-cat" type="checkbox" name="categories" value="test_submissions" id="catTestSubs">
+                  <span class="fw-semibold">Clear all Test submissions</span>
+                  <div class="small text-muted">Clears test attempts, answers, and violation logs while keeping test templates ({{ cdata.test_submissions }})</div>
+                </div>
+                <button type="submit" name="category" value="test_submissions" class="btn btn-sm btn-outline-danger rounded-pill px-3"
+                        onclick="return confirm('Clear ALL test attempts and submissions for {{ cls.class_code }}?');">
+                  Clear
+                </button>
+              </label>
+
+              <label class="list-group-item px-0 py-2 d-flex justify-content-between align-items-center">
+                <div class="form-check mb-0">
+                  <input class="form-check-input js-clear-cat" type="checkbox" name="categories" value="assignments" id="catAssignments">
+                  <span class="fw-semibold">Clear all Assignments</span>
+                  <div class="small text-muted">Deletes classroom assignments, student submissions, and uploaded files ({{ cdata.assignments }})</div>
+                </div>
+                <button type="submit" name="category" value="assignments" class="btn btn-sm btn-outline-danger rounded-pill px-3"
+                        onclick="return confirm('Clear ALL assignments and submitted files for {{ cls.class_code }}?');">
+                  Clear
+                </button>
+              </label>
+
+              <label class="list-group-item px-0 py-2 d-flex justify-content-between align-items-center">
+                <div class="form-check mb-0">
+                  <input class="form-check-input js-clear-cat" type="checkbox" name="categories" value="resources" id="catResources">
+                  <span class="fw-semibold">Clear all Resources &amp; Shared Notes</span>
+                  <div class="small text-muted">Deletes uploaded PDFs/materials, view states, and shared notes ({{ cdata.resources }})</div>
+                </div>
+                <button type="submit" name="category" value="resources" class="btn btn-sm btn-outline-danger rounded-pill px-3"
+                        onclick="return confirm('Clear ALL resources and uploaded files for {{ cls.class_code }}?');">
+                  Clear
+                </button>
+              </label>
+            </div>
+
+            <button type="submit" class="btn btn-danger rounded-pill px-4 fw-semibold"
+                    onclick="const n = document.querySelectorAll('.js-clear-cat:checked').length; if (!n) { alert('Select at least one category checkbox first.'); return false; } return confirm('Clear ' + n + ' selected data category(s) for {{ cls.class_code }}?');">
+              <i class="fas fa-trash-can me-1"></i>Clear Selected Categories
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Danger Zone: Delete / Reset Entire Classroom -->
+  <div class="card border border-danger border-opacity-50 shadow-sm rounded-4 mb-4">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div>
+          <h5 class="fw-bold text-danger mb-1">
+            <i class="fas fa-skull-crossbones me-2"></i>Danger Zone — Delete / Reset Entire Classroom
+          </h5>
+          <p class="small text-muted mb-0">
+            Permanently removes <strong>{{ cls.class_name }}</strong> (<span class="font-monospace">{{ cls.class_code }}</span>), all enrolled rosters, assignments, uploaded files in <code>static/uploads/</code>, tests, quizzes, and V-Class records.
+          </p>
+        </div>
+        <form method="POST" action="{{ url_for('faculty_manage_data_delete_classroom', class_id=cls.id) }}"
+              class="d-flex flex-wrap align-items-center gap-2"
+              onsubmit="const code = (this.confirm_code.value || '').trim().toUpperCase(); if (code !== '{{ cls.class_code|upper }}') { alert('Please type the exact Class Code ({{ cls.class_code }}) to confirm.'); return false; } return confirm('Permanently delete classroom {{ cls.class_name|escape }} ({{ cls.class_code }}) and all files/records?');">
+          <input type="text" name="confirm_code" class="form-control" style="max-width: 210px;"
+                 placeholder="Type Class Code: {{ cls.class_code }}" required>
+          <button type="submit" class="btn btn-danger rounded-pill px-4 fw-semibold">
+            <i class="fas fa-trash me-1"></i>Delete Classroom
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <div class="card border-0 shadow-sm rounded-4 p-5 text-center text-muted mb-4">
+    <i class="fas fa-chalkboard fa-3x mb-3 opacity-50"></i>
+    <h5 class="fw-bold">No Classrooms Created Yet</h5>
+    <p class="small mb-3">Create a classroom first to manage batch data, exports, and cleanup.</p>
+    <div>
+      <a href="{{ url_for('classrooms') }}" class="btn btn-primary rounded-pill px-4">Create Classroom</a>
+    </div>
+  </div>
+  {% endif %}
+
+  {% else %}
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- STUDENT MANAGE DATA                                                    -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <div class="alert alert-info border-0 shadow-sm rounded-4 d-flex align-items-start gap-3 mb-4">
+    <i class="fas fa-circle-info fs-4 mt-1 text-info"></i>
+    <div class="small">
+      <strong>Cascade Sync &amp; Official Records Notice:</strong>
+      Cleaning up your personal planner tasks, notifications, or self-generated practice quizzes does <strong>not</strong> remove faculty-assigned official tests, quiz grades, V-Class attendance, or submitted assignments. Likewise, if your faculty deletes a Test, Quiz, or V-Class session, it automatically disappears from your dashboard and history cleanly.
+    </div>
+  </div>
+
+  <!-- Overview Cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
         <div class="card-body py-3">
           <h4 class="fw-bold text-primary mb-0">{{ counts.subjects }}</h4>
           <small class="text-muted">Subjects</small>
         </div>
       </div>
     </div>
-    <div class="col-6 col-md-2">
-      <div class="card border-0 shadow-sm text-center h-100">
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
         <div class="card-body py-3">
           <h4 class="fw-bold text-warning mb-0">{{ counts.tasks }}</h4>
-          <small class="text-muted">Tasks</small>
+          <small class="text-muted">Planner Tasks</small>
         </div>
       </div>
     </div>
-    <div class="col-6 col-md-2">
-      <div class="card border-0 shadow-sm text-center h-100">
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
         <div class="card-body py-3">
-          <h4 class="fw-bold text-success mb-0">{{ counts.completed_tasks }}</h4>
-          <small class="text-muted">Completed</small>
-        </div>
-      </div>
-    </div>
-    <div class="col-6 col-md-3">
-      <div class="card border-0 shadow-sm text-center h-100">
-        <div class="card-body py-3">
-          <h4 class="fw-bold text-info mb-0">{{ counts.study_sessions }}</h4>
+          <h4 class="fw-bold text-success mb-0">{{ counts.study_sessions }}</h4>
           <small class="text-muted">Study Sessions</small>
         </div>
       </div>
     </div>
-    <div class="col-12 col-md-3">
-      <div class="card border-0 shadow-sm text-center h-100">
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
         <div class="card-body py-3">
-          <h4 class="fw-bold text-secondary mb-0">{{ counts.schedules }}</h4>
-          <small class="text-muted">Scheduled Sessions</small>
+          <h4 class="fw-bold text-info mb-0">{{ summary.extra_counts.practice_quizzes if summary else 0 }}</h4>
+          <small class="text-muted">Practice Quizzes</small>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
+        <div class="card-body py-3">
+          <h4 class="fw-bold text-danger mb-0">{{ summary.extra_counts.official_tests if summary else 0 }}</h4>
+          <small class="text-muted">Official Tests</small>
+        </div>
+      </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+      <div class="card border-0 shadow-sm rounded-4 text-center h-100">
+        <div class="card-body py-3">
+          <h4 class="fw-bold text-secondary mb-0">{{ summary.streak.current_streak if summary else 0 }}d</h4>
+          <small class="text-muted">Current Streak</small>
         </div>
       </div>
     </div>
   </div>
 
-  <div class="row g-3">
-    <div class="col-lg-7">
-      <div class="card border-0 shadow-sm h-100">
-        <div class="card-header bg-transparent border-0 pt-3 pb-0">
-          <h6 class="fw-semibold mb-0">
-            <i class="fas fa-broom me-2 text-warning"></i>Quick Cleanup Actions
-          </h6>
-        </div>
-        <div class="card-body">
-          <p class="small text-muted mb-3">
-            These actions remove only your account data. You can keep or reset any area independently.
-          </p>
+  <div class="row g-4 mb-4">
+    <!-- Clear Personal Study Data -->
+    <div class="col-lg-6">
+      <div class="card border-0 shadow-sm rounded-4 h-100">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <div class="stat-icon-badge icon-amber" style="width:40px;height:40px;font-size:1.05rem;">
+              <i class="fas fa-broom"></i>
+            </div>
+            <div>
+              <h5 class="fw-bold mb-0">Clear Personal Study Data</h5>
+              <small class="text-muted">Safe cleanup of your own planner, notifications &amp; practice items</small>
+            </div>
+          </div>
 
           <div class="d-grid gap-2">
             <form method="POST" action="{{ url_for('manage_data_action') }}">
               <input type="hidden" name="action" value="clear_completed_tasks" />
-              <button class="btn btn-outline-success w-100" type="submit">
-                <i class="fas fa-check-double me-2"></i>Delete Completed Tasks
+              <button class="btn btn-outline-success w-100 rounded-pill" type="submit">
+                <i class="fas fa-check-double me-2"></i>Delete Completed Planner Tasks ({{ counts.completed_tasks }})
               </button>
             </form>
 
-            <form method="POST" action="{{ url_for('manage_data_action') }}">
+            <form method="POST" action="{{ url_for('manage_data_action') }}" onsubmit="return confirm('Delete ALL personal planner tasks?');">
               <input type="hidden" name="action" value="clear_tasks" />
-              <button class="btn btn-outline-warning w-100" type="submit">
-                <i class="fas fa-list me-2"></i>Delete All Tasks
+              <button class="btn btn-outline-warning w-100 rounded-pill" type="submit">
+                <i class="fas fa-list me-2"></i>Clear Personal AI Study Planner Tasks ({{ counts.tasks }})
               </button>
             </form>
 
-            <form method="POST" action="{{ url_for('manage_data_action') }}">
+            <form method="POST" action="{{ url_for('manage_data_action') }}" onsubmit="return confirm('Clear your stored/read notifications history?');">
+              <input type="hidden" name="action" value="clear_notifications" />
+              <button class="btn btn-outline-primary w-100 rounded-pill" type="submit">
+                <i class="fas fa-bell-slash me-2"></i>Clear Old Notifications ({{ summary.extra_counts.notifications if summary else 0 }})
+              </button>
+            </form>
+
+            <form method="POST" action="{{ url_for('manage_data_action') }}" onsubmit="return confirm('Reset your personal generated practice quiz attempts? Official faculty quizzes stay untouched.');">
+              <input type="hidden" name="action" value="clear_practice_quizzes" />
+              <button class="btn btn-outline-info w-100 rounded-pill" type="submit">
+                <i class="fas fa-rotate-left me-2"></i>Reset Personal Practice Quizzes ({{ summary.extra_counts.practice_quizzes if summary else 0 }})
+              </button>
+            </form>
+
+            <form method="POST" action="{{ url_for('manage_data_action') }}" onsubmit="return confirm('Delete your logged study session history?');">
               <input type="hidden" name="action" value="clear_sessions" />
-              <button class="btn btn-outline-info w-100" type="submit">
-                <i class="fas fa-clock-rotate-left me-2"></i>Delete Study Sessions History
+              <button class="btn btn-outline-secondary w-100 rounded-pill" type="submit">
+                <i class="fas fa-clock-rotate-left me-2"></i>Delete Study Sessions History ({{ counts.study_sessions }})
               </button>
             </form>
 
-            <form method="POST" action="{{ url_for('manage_data_action') }}">
+            <form method="POST" action="{{ url_for('manage_data_action') }}" onsubmit="return confirm('Delete generated schedules?');">
               <input type="hidden" name="action" value="clear_schedules" />
-              <button class="btn btn-outline-secondary w-100" type="submit">
-                <i class="fas fa-calendar-xmark me-2"></i>Delete Generated Schedules
+              <button class="btn btn-outline-secondary w-100 rounded-pill" type="submit">
+                <i class="fas fa-calendar-xmark me-2"></i>Delete Generated Schedules ({{ counts.schedules }})
               </button>
             </form>
 
-            <form method="POST" action="{{ url_for('manage_data_action') }}">
+            <form method="POST" action="{{ url_for('manage_data_action') }}" onsubmit="return confirm('Delete all subjects and schedules?');">
               <input type="hidden" name="action" value="clear_subjects" />
-              <button class="btn btn-outline-danger w-100" type="submit"
-                      onclick="return confirm('Delete all subjects and schedules?')">
-                <i class="fas fa-book-dead me-2"></i>Delete Subjects + Schedules
+              <button class="btn btn-outline-danger w-100 rounded-pill" type="submit">
+                <i class="fas fa-book-dead me-2"></i>Delete Subjects + Schedules ({{ counts.subjects }})
               </button>
             </form>
           </div>
@@ -108,40 +402,136 @@
       </div>
     </div>
 
-    <div class="col-lg-5">
-      <div class="card border-0 shadow-sm h-100">
-        <div class="card-header bg-transparent border-0 pt-3 pb-0">
-          <h6 class="fw-semibold mb-0 text-danger">
-            <i class="fas fa-trash-can me-2"></i>Study Records & Backup
-          </h6>
-        </div>
-        <div class="card-body">
-          <p class="small text-muted mb-3">
-            This action clears all your study data (subjects, schedules, sessions, tasks).
-            Your account login stays active.
-          </p>
+    <!-- View / Export Personal Data & Full Reset -->
+    <div class="col-lg-6">
+      <div class="card border-0 shadow-sm rounded-4 h-100">
+        <div class="card-body p-4 d-flex flex-column justify-content-between">
+          <div>
+            <div class="d-flex align-items-center gap-2 mb-3">
+              <div class="stat-icon-badge icon-blue" style="width:40px;height:40px;font-size:1.05rem;">
+                <i class="fas fa-file-arrow-down"></i>
+              </div>
+              <div>
+                <h5 class="fw-bold mb-0">View &amp; Export Personal Data</h5>
+                <small class="text-muted">Download study history, quiz/test scores, submissions &amp; streak summary</small>
+              </div>
+            </div>
 
-          <form method="POST" action="{{ url_for('manage_data_action') }}" class="d-grid gap-2">
-            <input type="hidden" name="action" value="reset_all" />
-            <label class="form-label small mb-0">Type <strong>DELETE</strong> to confirm:</label>
-            <input type="text" class="form-control" name="confirm" placeholder="DELETE" required />
-            <button class="btn btn-danger" type="submit">
-              <i class="fas fa-trash-can me-2"></i>Reset All Study Data
-            </button>
-          </form>
+            <div class="d-grid gap-2 mb-4">
+              <a class="btn btn-primary rounded-pill fw-semibold" href="{{ url_for('student_manage_data_export', format='json') }}">
+                <i class="fas fa-code me-2"></i>Export Personal Data (JSON)
+              </a>
+              <a class="btn btn-outline-success rounded-pill fw-semibold" href="{{ url_for('student_manage_data_export', format='csv') }}">
+                <i class="fas fa-file-csv me-2"></i>Export Personal Data (CSV)
+              </a>
+              <a class="btn btn-outline-secondary rounded-pill fw-semibold" href="{{ url_for('export_backup_zip') }}">
+                <i class="fas fa-file-zipper me-2"></i>Download Planner Backup ZIP
+              </a>
+            </div>
+          </div>
 
-          <hr class="my-3" />
-
-          <h6 class="small fw-semibold text-uppercase text-muted mb-2">Export before deleting</h6>
-          <div class="d-grid gap-2">
-            <a class="btn btn-sm btn-primary" href="{{ url_for('export_backup_zip') }}">
-              <i class="fas fa-file-zipper me-1"></i>Download Full Backup ZIP
-            </a>
+          <div class="border-top pt-3">
+            <h6 class="fw-bold text-danger mb-1"><i class="fas fa-trash-can me-2"></i>Reset All Personal Study Data</h6>
+            <p class="small text-muted mb-2">
+              Clears subjects, schedules, sessions, tasks, and personal practice quizzes. Official faculty tests, grades, and attendance remain untouched.
+            </p>
+            <form method="POST" action="{{ url_for('manage_data_action') }}" class="d-flex flex-wrap gap-2">
+              <input type="hidden" name="action" value="reset_all" />
+              <input type="text" class="form-control" style="max-width: 180px;" name="confirm" placeholder="Type DELETE" required />
+              <button class="btn btn-danger rounded-pill px-4 fw-semibold" type="submit">
+                Reset Study Data
+              </button>
+            </form>
           </div>
         </div>
       </div>
     </div>
   </div>
 
+  <!-- Personal History Preview -->
+  {% if summary %}
+  <div class="card border-0 shadow-sm rounded-4">
+    <div class="card-body p-4">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h5 class="fw-bold mb-0"><i class="fas fa-clock-rotate-left text-primary me-2"></i>Personal Records Preview</h5>
+        <span class="badge bg-warning-subtle text-dark rounded-pill px-3 py-1 fw-semibold">
+          <i class="fas fa-fire text-danger me-1"></i>
+          Streak: {{ summary.streak.current_streak }}d (Best: {{ summary.streak.longest_streak }}d)
+        </span>
+      </div>
+
+      <ul class="nav nav-pills gap-2 mb-3" role="tablist">
+        <li class="nav-item"><button class="nav-link active btn-sm rounded-pill px-3" data-bs-toggle="pill" data-bs-target="#prev-tests" type="button">Test Scores ({{ summary.test_scores|length }})</button></li>
+        <li class="nav-item"><button class="nav-link btn-sm rounded-pill px-3" data-bs-toggle="pill" data-bs-target="#prev-quizzes" type="button">Quiz Scores ({{ summary.quiz_scores|length }})</button></li>
+        <li class="nav-item"><button class="nav-link btn-sm rounded-pill px-3" data-bs-toggle="pill" data-bs-target="#prev-assignments" type="button">Assignments ({{ summary.assignments|length }})</button></li>
+      </ul>
+
+      <div class="tab-content">
+        <div class="tab-pane fade show active" id="prev-tests">
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead><tr><th>Test</th><th>Class</th><th>Status</th><th>Score</th></tr></thead>
+              <tbody>
+                {% for t in summary.test_scores %}
+                <tr>
+                  <td class="fw-semibold">{{ t.title }}</td>
+                  <td><span class="badge bg-light text-dark border font-monospace">{{ t.class_code or '—' }}</span></td>
+                  <td><span class="badge bg-secondary-subtle text-secondary">{{ t.status }}</span></td>
+                  <td>{{ t.total_score }} / {{ t.max_marks }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="4" class="text-center text-muted py-3">No test records yet.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="tab-pane fade" id="prev-quizzes">
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead><tr><th>Quiz</th><th>Class</th><th>Score</th><th>Submitted</th></tr></thead>
+              <tbody>
+                {% for q in summary.quiz_scores %}
+                <tr>
+                  <td class="fw-semibold">{{ q.title }}</td>
+                  <td><span class="badge bg-light text-dark border font-monospace">{{ q.class_code or '—' }}</span></td>
+                  <td>{{ q.score }}% ({{ q.correct_answers }}/{{ q.total_questions }})</td>
+                  <td class="text-muted small">{{ q.submitted_at or '—' }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="4" class="text-center text-muted py-3">No official quiz records yet.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="tab-pane fade" id="prev-assignments">
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead><tr><th>Task</th><th>Class</th><th>Deadline</th><th>Status</th><th>Grade</th></tr></thead>
+              <tbody>
+                {% for a in summary.assignments %}
+                <tr>
+                  <td class="fw-semibold">{{ a.task_name }}</td>
+                  <td><span class="badge bg-light text-dark border font-monospace">{{ a.class_code }}</span></td>
+                  <td class="text-muted small">{{ a.deadline }}</td>
+                  <td><span class="badge bg-info-subtle text-info">{{ a.status }}</span></td>
+                  <td>{{ a.grade or '—' }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5" class="text-center text-muted py-3">No assignment records yet.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  {% endif %}
 </div>
 {% endblock %}

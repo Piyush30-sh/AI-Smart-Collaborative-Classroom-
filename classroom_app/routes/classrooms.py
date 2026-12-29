@@ -760,49 +760,9 @@ def delete_classroom(class_id):
         flash("Classroom name confirmation did not match. Deletion cancelled.", "warning")
         return redirect(url_for("classrooms", class_id=class_id))
 
-    upload_folder = resolve_upload_folder()
-    for table, col in (
-        ("classroom_assignments", "attachment_path"),
-        ("classroom_messages", "attachment_path"),
-        ("classroom_resources", "file_path"),
-        ("classroom_submissions", "file_path"),
-    ):
-        for row in conn.execute(f"SELECT {col} FROM {table} WHERE classroom_id=?", (class_id,)).fetchall():
-            fp = row[col] if row and row[col] else ""
-            if fp:
-                fpath = os.path.join(upload_folder, fp)
-                try:
-                    if os.path.exists(fpath):
-                        os.remove(fpath)
-                except Exception:
-                    pass
+    from classroom_app.services.settings_service import delete_classroom_cascade
 
-    conn.execute(
-        """DELETE FROM notifications
-           WHERE notif_type='vclass'
-             AND reference_id IN (SELECT id FROM vclass_sessions WHERE classroom_id=?)""",
-        (class_id,),
-    )
-    conn.execute(
-        "DELETE FROM vclass_warnings WHERE session_id IN (SELECT id FROM vclass_sessions WHERE classroom_id=?)",
-        (class_id,),
-    )
-    conn.execute(
-        "DELETE FROM vclass_attendance WHERE session_id IN (SELECT id FROM vclass_sessions WHERE classroom_id=?)",
-        (class_id,),
-    )
-    conn.execute("DELETE FROM vclass_sessions WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM resource_views WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM classroom_submissions WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM classroom_resources WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM classroom_messages WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM classroom_assignments WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM classroom_members WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM quiz_submissions WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM quizzes WHERE classroom_id=? AND faculty_id=?", (class_id, uid))
-    conn.execute("DELETE FROM revision_notes WHERE classroom_id=?", (class_id,))
-    conn.execute("DELETE FROM classrooms WHERE id=? AND faculty_id=?", (class_id, uid))
-    conn.commit()
+    delete_classroom_cascade(conn, class_id, uid, resolve_upload_folder())
     conn.close()
     flash("Classroom and its data deleted.", "info")
     return redirect(url_for("classrooms"))

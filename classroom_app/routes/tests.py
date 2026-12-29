@@ -832,21 +832,15 @@ def faculty_test_delete(test_id):
 
     uid = session["user_id"]
     conn = get_db()
-    test_row = conn.execute("SELECT id, title FROM tests WHERE id = ? AND faculty_id = ?", (test_id, uid)).fetchone()
-    if not test_row:
-        conn.close()
+    from classroom_app.services.settings_service import delete_tests_bulk
+
+    deleted = delete_tests_bulk(conn, [test_id], uid)
+    conn.close()
+    if not deleted:
         flash("Test not found.", "danger")
         return redirect(url_for("tests_hub"))
 
-    conn.execute("DELETE FROM test_violations WHERE test_id = ?", (test_id,))
-    conn.execute("DELETE FROM test_answers WHERE test_id = ?", (test_id,))
-    conn.execute("DELETE FROM test_attempts WHERE test_id = ?", (test_id,))
-    conn.execute("DELETE FROM test_assignments WHERE test_id = ?", (test_id,))
-    conn.execute("DELETE FROM test_questions WHERE test_id = ?", (test_id,))
-    conn.execute("DELETE FROM tests WHERE id = ?", (test_id,))
-    conn.commit()
-    conn.close()
-    flash(f'Test "{test_row["title"]}" deleted.', "info")
+    flash(f'Test "{deleted[0]["title"]}" deleted.', "info")
     return redirect(url_for("tests_hub"))
 
 
