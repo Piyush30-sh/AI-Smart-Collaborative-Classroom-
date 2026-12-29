@@ -4,12 +4,14 @@
 {% block extra_css %}
 <style>
   .manage-header {
-    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #2563eb 100%);
+    background: linear-gradient(135deg, #0f766e 0%, #0891b2 55%, #2563eb 100%);
     color: #ffffff;
     border-radius: 20px;
     padding: 2rem;
     margin-bottom: 1.5rem;
+    box-shadow: 0 12px 30px -8px rgba(8, 145, 178, 0.35);
   }
+
   .proctor-live-dot {
     width: 10px;
     height: 10px;
@@ -18,10 +20,21 @@
     display: inline-block;
     animation: pulseLive 1.4s infinite;
   }
+
   @keyframes pulseLive {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.45; transform: scale(1.25); }
+
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    50% {
+      opacity: 0.45;
+      transform: scale(1.25);
+    }
   }
+
   .manage-card {
     background: var(--bs-card-bg, #ffffff);
     border: 1px solid var(--bs-border-color, #e2e8f0);
@@ -45,7 +58,8 @@
         <span class="badge bg-white bg-opacity-25 text-white rounded-pill px-3">{{ test.class_name }}</span>
         {% endif %}
         {% if test.results_published %}
-        <span class="badge bg-success rounded-pill px-3"><i class="fas fa-check-double me-1"></i>Results Published</span>
+        <span class="badge bg-success rounded-pill px-3"><i class="fas fa-check-double me-1"></i>Results
+          Published</span>
         {% endif %}
       </div>
       <h1 class="h2 fw-bold mb-1">{{ test.title }}</h1>
@@ -58,7 +72,7 @@
     <div class="d-flex flex-wrap gap-2">
       {% if window_state == 'Active' %}
       <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=test.id) }}" class="d-inline"
-            onsubmit="return confirm('End this live test now? Any active student attempts will be auto-submitted.');">
+        onsubmit="return confirm('End this live test now? Any active student attempts will be auto-submitted.');">
         <input type="hidden" name="action" value="end">
         <input type="hidden" name="next" value="{{ url_for('faculty_test_manage', test_id=test.id) }}">
         <button type="submit" class="btn quick-action-btn">
@@ -90,7 +104,8 @@
       </a>
       <form method="POST" action="{{ url_for('faculty_test_publish_results', test_id=test.id) }}" class="d-inline">
         <button type="submit" class="btn quick-action-btn">
-          <i class="fas fa-bullhorn"></i> {% if test.results_published %}Re-publish Results{% else %}Publish Results{% endif %}
+          <i class="fas fa-bullhorn"></i> {% if test.results_published %}Re-publish Results{% else %}Publish Results{%
+          endif %}
         </button>
       </form>
     </div>
@@ -140,25 +155,25 @@
   <ul class="nav nav-pills mb-4 gap-2" id="manageTabs" role="tablist">
     <li class="nav-item">
       <button class="nav-link rounded-pill px-4 fw-semibold {% if active_tab == 'submissions' %}active{% endif %}"
-              data-bs-toggle="pill" data-bs-target="#tabSubmissions" type="button">
+        data-bs-toggle="pill" data-bs-target="#tabSubmissions" type="button">
         <i class="fas fa-users-viewfinder me-1"></i> Submissions &amp; Marks
       </button>
     </li>
     <li class="nav-item">
       <button class="nav-link rounded-pill px-4 fw-semibold {% if active_tab == 'proctoring' %}active{% endif %}"
-              data-bs-toggle="pill" data-bs-target="#tabProctoring" type="button">
+        data-bs-toggle="pill" data-bs-target="#tabProctoring" type="button">
         <span class="proctor-live-dot me-1"></span> Live Proctoring Monitor
       </button>
     </li>
     <li class="nav-item">
       <button class="nav-link rounded-pill px-4 fw-semibold {% if active_tab == 'violations' %}active{% endif %}"
-              data-bs-toggle="pill" data-bs-target="#tabViolations" type="button">
+        data-bs-toggle="pill" data-bs-target="#tabViolations" type="button">
         <i class="fas fa-shield-exclamation me-1"></i> Violation Report ({{ violations|length }})
       </button>
     </li>
     <li class="nav-item">
       <button class="nav-link rounded-pill px-4 fw-semibold {% if active_tab == 'questions' %}active{% endif %}"
-              data-bs-toggle="pill" data-bs-target="#tabQuestions" type="button">
+        data-bs-toggle="pill" data-bs-target="#tabQuestions" type="button">
         <i class="fas fa-list-ol me-1"></i> Questions ({{ questions|length }})
       </button>
     </li>
@@ -207,8 +222,10 @@
                 <td>
                   {% if r.camera_permission == 'granted' and r.camera_connected %}
                   <span class="badge bg-success-subtle text-success"><i class="fas fa-video me-1"></i>Active</span>
-                  {% elif r.camera_permission == 'interrupted' or (r.attempt_id and not r.camera_connected and r.camera_permission == 'granted') %}
-                  <span class="badge bg-danger-subtle text-danger"><i class="fas fa-video-slash me-1"></i>Interrupted</span>
+                  {% elif r.camera_permission == 'interrupted' or (r.attempt_id and not r.camera_connected and
+                  r.camera_permission == 'granted') %}
+                  <span class="badge bg-danger-subtle text-danger"><i
+                      class="fas fa-video-slash me-1"></i>Interrupted</span>
                   {% elif r.camera_permission == 'denied' %}
                   <span class="badge bg-danger">Denied</span>
                   {% else %}
@@ -216,7 +233,8 @@
                   {% endif %}
                 </td>
                 <td>
-                  <span class="badge {% if r.warning_count >= r.max_warnings %}bg-danger{% elif r.warning_count >= 3 %}bg-warning text-dark{% else %}bg-light text-dark border{% endif %}">
+                  <span
+                    class="badge {% if r.warning_count >= r.max_warnings %}bg-danger{% elif r.warning_count >= 3 %}bg-warning text-dark{% else %}bg-light text-dark border{% endif %}">
                     {{ r.warning_count }} / {{ r.max_warnings }}
                   </span>
                 </td>
@@ -236,7 +254,7 @@
                 <td class="text-end">
                   {% if r.attempt_id %}
                   <a href="{{ url_for('faculty_test_evaluate', test_id=test.id, attempt_id=r.attempt_id) }}"
-                     class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
+                    class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
                     <i class="fas fa-clipboard-check me-1"></i> Evaluate / Review
                   </a>
                   {% else %}
@@ -259,9 +277,11 @@
             <div class="d-flex justify-content-between align-items-center mb-3">
               <div>
                 <h5 class="fw-bold mb-0"><span class="proctor-live-dot me-2"></span>Live Student Exam Monitoring</h5>
-                <small class="text-muted">Auto-refreshes every 4 seconds • Last sync: <span id="proctorSyncTime">Now</span></small>
+                <small class="text-muted">Auto-refreshes every 4 seconds • Last sync: <span
+                    id="proctorSyncTime">Now</span></small>
               </div>
-              <button type="button" class="btn btn-sm btn-outline-primary rounded-pill" onclick="refreshProctoringFeed()">
+              <button type="button" class="btn btn-sm btn-outline-primary rounded-pill"
+                onclick="refreshProctoringFeed()">
                 <i class="fas fa-sync-alt me-1"></i> Refresh
               </button>
             </div>
@@ -284,11 +304,14 @@
                       <div class="fw-bold">{{ r.student_name }}</div>
                       <small class="text-muted">{{ r.student_email }}</small>
                     </td>
-                    <td><span class="badge {% if r.status == STATUS_TERMINATED %}bg-danger{% elif r.status == 'Active' %}bg-info text-dark{% else %}bg-secondary{% endif %}">{{ r.status }}</span></td>
+                    <td><span
+                        class="badge {% if r.status == STATUS_TERMINATED %}bg-danger{% elif r.status == 'Active' %}bg-info text-dark{% else %}bg-secondary{% endif %}">{{
+                        r.status }}</span></td>
                     <td class="small">
                       <div>Start: {{ r.started_at or '—' }}</div>
                       {% if r.status == 'Active' %}
-                      <div class="fw-bold text-primary">{{ (r.remaining_seconds // 60) }}m {{ (r.remaining_seconds % 60) }}s left</div>
+                      <div class="fw-bold text-primary">{{ (r.remaining_seconds // 60) }}m {{ (r.remaining_seconds % 60)
+                        }}s left</div>
                       {% endif %}
                     </td>
                     <td>
@@ -299,7 +322,8 @@
                       {% endif %}
                     </td>
                     <td>
-                      <span class="badge {% if r.warning_count >= r.max_warnings %}bg-danger{% elif r.warning_count > 0 %}bg-warning text-dark{% else %}bg-success-subtle text-success{% endif %}">
+                      <span
+                        class="badge {% if r.warning_count >= r.max_warnings %}bg-danger{% elif r.warning_count > 0 %}bg-warning text-dark{% else %}bg-success-subtle text-success{% endif %}">
                         {{ r.warning_count }}/{{ r.max_warnings }}
                       </span>
                     </td>
@@ -319,16 +343,17 @@
             <h5 class="fw-bold mb-3"><i class="fas fa-bell text-danger me-2"></i>Live Violation Feed</h5>
             <div id="liveViolationFeed" style="max-height: 460px; overflow-y: auto;">
               {% if violations %}
-                {% for v in violations[:20] %}
-                <div class="p-2.5 mb-2 rounded-3 border {% if v.counted_as_warning %}border-danger-subtle bg-danger bg-opacity-10{% else %}bg-body-tertiary{% endif %}">
-                  <div class="d-flex justify-content-between small fw-bold">
-                    <span>{{ v.student_name }}</span>
-                    <span class="text-muted">{{ v.created_at }}</span>
-                  </div>
-                  <div class="small mt-1">{{ v.message }}</div>
-                  <div class="text-muted" style="font-size:0.72rem;">Type: {{ v.violation_type }}</div>
+              {% for v in violations[:20] %}
+              <div
+                class="p-2.5 mb-2 rounded-3 border {% if v.counted_as_warning %}border-danger-subtle bg-danger bg-opacity-10{% else %}bg-body-tertiary{% endif %}">
+                <div class="d-flex justify-content-between small fw-bold">
+                  <span>{{ v.student_name }}</span>
+                  <span class="text-muted">{{ v.created_at }}</span>
                 </div>
-                {% endfor %}
+                <div class="small mt-1">{{ v.message }}</div>
+                <div class="text-muted" style="font-size:0.72rem;">Type: {{ v.violation_type }}</div>
+              </div>
+              {% endfor %}
               {% else %}
               <div class="text-center text-muted py-4 small">No violations recorded yet.</div>
               {% endif %}
@@ -344,9 +369,11 @@
         <div class="d-flex justify-content-between align-items-center mb-3">
           <div>
             <h5 class="fw-bold mb-0">Student-Wise Proctoring &amp; Violation Report</h5>
-            <small class="text-muted">Complete audit trail of tab switches, full-screen exits, focus loss, copy-paste attempts, and camera interruptions.</small>
+            <small class="text-muted">Complete audit trail of tab switches, full-screen exits, focus loss, copy-paste
+              attempts, and camera interruptions.</small>
           </div>
-          <a href="{{ url_for('faculty_test_export_report', test_id=test.id) }}" class="btn btn-sm btn-success rounded-pill px-3 fw-semibold">
+          <a href="{{ url_for('faculty_test_export_report', test_id=test.id) }}"
+            class="btn btn-sm btn-success rounded-pill px-3 fw-semibold">
             <i class="fas fa-file-excel me-1"></i> Download Excel Report (.xlsx)
           </a>
         </div>
@@ -359,7 +386,8 @@
               <span class="text-muted small ms-2">{{ r.student_email }}</span>
             </div>
             <div class="d-flex flex-wrap gap-2">
-              <span class="badge {% if r.status == STATUS_TERMINATED %}bg-danger{% else %}bg-secondary{% endif %}">{{ r.status }}</span>
+              <span class="badge {% if r.status == STATUS_TERMINATED %}bg-danger{% else %}bg-secondary{% endif %}">{{
+                r.status }}</span>
               <span class="badge bg-warning text-dark">Warnings: {{ r.warning_count }}/{{ r.max_warnings }}</span>
             </div>
           </div>
@@ -384,7 +412,8 @@
                 <tr>
                   <td class="text-muted">{{ v.created_at }}</td>
                   <td><code>{{ v.violation_type }}</code></td>
-                  <td>{% if v.counted_as_warning %}{{ v.warning_number }}/{{ r.max_warnings }}{% else %}Info{% endif %}</td>
+                  <td>{% if v.counted_as_warning %}{{ v.warning_number }}/{{ r.max_warnings }}{% else %}Info{% endif %}
+                  </td>
                   <td>{{ v.message }}</td>
                 </tr>
                 {% endfor %}
@@ -392,7 +421,8 @@
             </table>
           </div>
           {% else %}
-          <div class="small text-success"><i class="fas fa-check-circle me-1"></i>Clean session — 0 violations recorded.</div>
+          <div class="small text-success"><i class="fas fa-check-circle me-1"></i>Clean session — 0 violations recorded.
+          </div>
           {% endif %}
         </div>
         {% endfor %}
@@ -480,8 +510,8 @@
           const camBadge = r.camera_connected
             ? `<span class="badge bg-success-subtle text-success"><i class="fas fa-video me-1"></i>Connected</span>`
             : (r.camera_permission === "interrupted"
-                ? `<span class="badge bg-danger-subtle text-danger">Interrupted</span>`
-                : `<span class="badge bg-secondary-subtle text-secondary">${escapeHtml(r.camera_permission)}</span>`);
+              ? `<span class="badge bg-danger-subtle text-danger">Interrupted</span>`
+              : `<span class="badge bg-secondary-subtle text-secondary">${escapeHtml(r.camera_permission)}</span>`);
           const warnCls = r.warning_count >= r.max_warnings
             ? "bg-danger"
             : (r.warning_count > 0 ? "bg-warning text-dark" : "bg-success-subtle text-success");

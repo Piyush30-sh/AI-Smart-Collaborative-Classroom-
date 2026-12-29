@@ -246,6 +246,7 @@ button:focus-visible,
   padding: 14px 28px;
   font-size: 1rem;
 }
+
 .btn-sm,
 .btn.btn-sm {
   padding: 6px 14px;
@@ -396,12 +397,12 @@ button:focus-visible,
 }
 
 
-.btn-color-logout{
+.btn-color-logout {
   background-color: red;
   color: #fff;
 }
 
-.btn-color-logout:hover{
+.btn-color-logout:hover {
   background-color: red;
   color: #fff;
 }
@@ -5689,14 +5690,14 @@ h6,
 
 /* ── Faculty Dashboard Header ───────────────────────────────────── */
 .faculty-header {
-  background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #3b82f6 100%);
+  background: linear-gradient(135deg, #0f766e 0%, #0891b2 55%, #2563eb 100%);
   border-radius: var(--faculty-radius);
   color: #ffffff;
   padding: 2.25rem 2rem;
   position: relative;
   overflow: hidden;
   margin-bottom: 2rem;
-  box-shadow: 0 10px 25px -5px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 12px 30px -8px rgba(8, 145, 178, 0.35);
 }
 
 .faculty-header::after {
@@ -5811,13 +5812,13 @@ h6,
 
 /* ── Classroom Hub Styles ───────────────────────────────────────── */
 .cls-hero {
-  background: linear-gradient(135deg, #299ba5 0%, #25c0eb 55%, #3bc7f6 100%);
+  background: linear-gradient(135deg, #0f766e 0%, #0891b2 55%, #2563eb 100%);
   border-radius: var(--cls-radius);
   color: #fff;
   padding: 2rem 2rem 1.75rem;
   position: relative;
   overflow: hidden;
-  box-shadow: 0 10px 28px -5px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 12px 30px -8px rgba(8, 145, 178, 0.35);
   margin-bottom: 1.5rem;
 }
 
@@ -6387,12 +6388,12 @@ h6,
 
 /* ── Resources Page ─────────────────────────────────────────────── */
 .resource-header {
-  background: linear-gradient(135deg, #0f766e 0%, #0d9488 50%, #14b8a6 100%);
+  background: linear-gradient(135deg, #0f766e 0%, #0891b2 55%, #2563eb 100%);
   border-radius: 16px;
   color: #ffffff;
   padding: 2rem;
   margin-bottom: 2rem;
-  box-shadow: 0 10px 25px -5px rgba(13, 148, 136, 0.3);
+  box-shadow: 0 12px 30px -8px rgba(8, 145, 178, 0.35);
 }
 
 .resource-card {
@@ -6847,17 +6848,23 @@ h6,
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
   text-decoration: none;
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
-              background-color 0.26s ease,
-              color 0.26s ease,
-              border-color 0.26s ease,
-              box-shadow 0.26s ease;
+    background-color 0.26s ease,
+    color 0.26s ease,
+    border-color 0.26s ease,
+    box-shadow 0.26s ease;
 }
 
+.faculty-header .quick-action-btn,
+.student-header .quick-action-btn,
+.tests-hero .quick-action-btn,
+.manage-header .quick-action-btn,
 .planner-banner .quick-action-btn,
 .resource-header .quick-action-btn,
 .notes-hero .quick-action-btn,
-.student-tests-hero .quick-action-btn {
-  --panel-hover-color: #0f766e;
+.student-tests-hero .quick-action-btn,
+.quiz-hero-banner .quick-action-btn,
+.cls-hero .quick-action-btn {
+  --panel-hover-color: #0891b2;
 }
 
 .quick-action-btn::before {

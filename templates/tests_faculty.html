@@ -4,15 +4,16 @@
 {% block extra_css %}
 <style>
   .tests-hero {
-    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 55%, #0ea5e9 100%);
+    background: linear-gradient(135deg, #0f766e 0%, #0891b2 55%, #2563eb 100%);
     border-radius: 20px;
     color: #fff;
     padding: 2.25rem 2rem;
     position: relative;
     overflow: hidden;
-    box-shadow: 0 12px 30px -8px rgba(37, 99, 235, 0.35);
+    box-shadow: 0 12px 30px -8px rgba(8, 145, 178, 0.35);
     margin-bottom: 1.75rem;
   }
+
   .tests-hero::after {
     content: "";
     position: absolute;
@@ -20,22 +21,23 @@
     right: -8%;
     width: 340px;
     height: 340px;
-    background: radial-gradient(circle, rgba(255,255,255,0.16) 0%, transparent 70%);
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.16) 0%, transparent 70%);
     border-radius: 50%;
     pointer-events: none;
   }
-  
+
   .test-kpi-card {
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 14px;
     padding: 1.25rem;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
     transition: all 0.2s ease;
   }
+
   .test-kpi-card:hover {
     transform: translateY(-2px);
-    box-shadow: 0 6px 16px rgba(0,0,0,0.08);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
   }
 
   [data-bs-theme="dark"] .test-kpi-card {
@@ -59,30 +61,43 @@
     padding: 1.4rem;
     transition: all 0.2s ease;
   }
+
   .test-card:hover {
     border-color: #2563eb;
     box-shadow: 0 12px 26px rgba(37, 99, 235, 0.10);
   }
+
   .test-card.is-active-pulse {
     border-color: #10b981;
     box-shadow: 0 0 0 1px #10b981, 0 8px 20px rgba(16, 185, 129, 0.15);
   }
+
   .live-badge-glow {
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
     animation: testLiveGlow 1.8s infinite;
   }
+
   @keyframes testLiveGlow {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.65; }
+
+    0%,
+    100% {
+      opacity: 1;
+    }
+
+    50% {
+      opacity: 0.65;
+    }
   }
+
   .test-desc-box {
     background: var(--bs-tertiary-bg, #f8fafc);
     border: 1px solid var(--bs-border-color, #e2e8f0);
     border-radius: 12px;
     padding: 0.75rem 0.9rem;
   }
+
   .status-pill {
     font-size: 0.74rem;
     font-weight: 700;
@@ -92,12 +107,14 @@
     align-items: center;
     gap: 0.35rem;
   }
+
   [data-bs-theme="dark"] .test-kpi-card,
   [data-bs-theme="dark"] .test-card {
     background: var(--bs-secondary-bg);
     border-color: var(--bs-border-color);
     color: var(--bs-body-color);
   }
+
   [data-bs-theme="dark"] .test-card .badge.bg-light {
     background: var(--bs-tertiary-bg) !important;
     border-color: var(--bs-border-color) !important;
@@ -119,7 +136,8 @@
       </div>
       <h1 class="h2 fw-bold mb-1">Tests &amp; Online Exam Proctoring</h1>
       <p class="mb-0 text-white text-opacity-75">
-        Create MCQ, Q&amp;A, and Coding assessments with full-screen enforcement, camera verification, and live anti-cheating monitoring.
+        Create MCQ, Q&amp;A, and Coding assessments with full-screen enforcement, camera verification, and live
+        anti-cheating monitoring.
       </p>
     </div>
     <div class="d-flex flex-wrap gap-2 position-relative" style="z-index:1;">
@@ -189,32 +207,32 @@
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
     <div class="d-flex flex-wrap gap-2">
       <a href="{{ url_for('tests_hub', view='all') }}"
-         class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+        class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
         <i class="fas fa-layer-group me-1"></i> All Assigned ({{ total_tests }})
       </a>
       <a href="{{ url_for('tests_hub', view='current') }}"
-         class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'current' %}btn-success{% else %}btn-outline-success{% endif %}">
+        class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'current' %}btn-success{% else %}btn-outline-success{% endif %}">
         <i class="fas fa-bolt me-1"></i> Current / Live ({{ active_tests_count }})
       </a>
       <a href="{{ url_for('tests_hub', view='upcoming') }}"
-         class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'upcoming' %}btn-info text-dark{% else %}btn-outline-info{% endif %}">
+        class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'upcoming' %}btn-info text-dark{% else %}btn-outline-info{% endif %}">
         <i class="fas fa-clock me-1"></i> Upcoming ({{ upcoming_tests_count }})
       </a>
       <a href="{{ url_for('tests_hub', view='historical') }}"
-         class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'historical' %}btn-dark{% else %}btn-outline-secondary{% endif %}">
+        class="btn btn-sm rounded-pill px-3 fw-semibold {% if view_filter == 'historical' %}btn-dark{% else %}btn-outline-secondary{% endif %}">
         <i class="fas fa-history me-1"></i> Historical / Ended ({{ historical_tests_count }})
       </a>
     </div>
   </div>
 
   {% if view_filter == 'current' %}
-    {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Active')|list %}
+  {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Active')|list %}
   {% elif view_filter == 'upcoming' %}
-    {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Upcoming')|list %}
+  {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Upcoming')|list %}
   {% elif view_filter == 'historical' %}
-    {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Closed')|list %}
+  {% set displayed_tests = tests|selectattr('window_state', 'equalto', 'Closed')|list %}
   {% else %}
-    {% set displayed_tests = tests %}
+  {% set displayed_tests = tests %}
   {% endif %}
 
   <!-- Tests Grid -->
@@ -222,7 +240,8 @@
   <div class="row g-4">
     {% for t in displayed_tests %}
     <div class="col-lg-6">
-      <div class="test-card {% if t.window_state == 'Active' %}is-active-pulse{% endif %} h-100 d-flex flex-column justify-content-between">
+      <div
+        class="test-card {% if t.window_state == 'Active' %}is-active-pulse{% endif %} h-100 d-flex flex-column justify-content-between">
         <div>
           <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
             <div>
@@ -257,9 +276,9 @@
               <div class="small text-muted">
                 {% if t.subject %}<span class="fw-semibold text-body">{{ t.subject }}</span> • {% endif %}
                 {% if t.class_name %}
-                  <i class="fas fa-chalkboard me-1"></i>{{ t.class_name }}
+                <i class="fas fa-chalkboard me-1"></i>{{ t.class_name }}
                 {% else %}
-                  <i class="fas fa-user-check me-1"></i>Selected Students ({{ t.assigned_count }})
+                <i class="fas fa-user-check me-1"></i>Selected Students ({{ t.assigned_count }})
                 {% endif %}
               </div>
             </div>
@@ -268,17 +287,19 @@
           <div class="test-desc-box mb-3">
             <div class="small text-muted mb-1">
               <strong>Description:</strong>
-              {{ (t.description[:150] ~ ('...' if t.description|length > 150 else '')) if t.description else 'No description provided.' }}
+              {{ (t.description[:150] ~ ('...' if t.description|length > 150 else '')) if t.description else 'No
+              description provided.' }}
             </div>
             {% if t.instructions %}
             <div class="small text-muted mb-2">
-              <strong>Instructions:</strong> {{ t.instructions[:120] }}{% if t.instructions|length > 120 %}...{% endif %}
+              <strong>Instructions:</strong> {{ t.instructions[:120] }}{% if t.instructions|length > 120 %}...{% endif
+              %}
             </div>
             {% endif %}
             <div class="d-flex flex-wrap gap-2 align-items-center pt-1">
               {% if t.window_state == 'Active' %}
               <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=t.id) }}"
-                    onsubmit="return confirm('End this live test now? Any active student attempts will be auto-submitted.');">
+                onsubmit="return confirm('End this live test now? Any active student attempts will be auto-submitted.');">
                 <input type="hidden" name="action" value="end">
                 <input type="hidden" name="next" value="{{ url_for('tests_hub', view=view_filter) }}">
                 <button type="submit" class="btn btn-sm btn-warning text-dark rounded-pill px-3 fw-semibold">
@@ -327,8 +348,10 @@
           </div>
 
           <div class="d-flex flex-wrap gap-3 small text-muted mb-3">
-            <span><i class="far fa-calendar me-1 text-primary"></i>Start: <strong>{{ t.start_display or 'Immediate' }}</strong></span>
-            <span><i class="far fa-calendar-xmark me-1 text-danger"></i>Deadline: <strong>{{ t.deadline_display or 'No deadline' }}</strong></span>
+            <span><i class="far fa-calendar me-1 text-primary"></i>Start: <strong>{{ t.start_display or 'Immediate'
+                }}</strong></span>
+            <span><i class="far fa-calendar-xmark me-1 text-danger"></i>Deadline: <strong>{{ t.deadline_display or 'No
+                deadline' }}</strong></span>
           </div>
 
           <div class="d-flex flex-wrap gap-2 small mb-3">
@@ -349,18 +372,22 @@
 
         <div class="pt-3 border-top d-flex flex-wrap gap-2 justify-content-between align-items-center">
           <div class="d-flex flex-wrap gap-2">
-            <a href="{{ url_for('faculty_test_manage', test_id=t.id) }}" class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold">
+            <a href="{{ url_for('faculty_test_manage', test_id=t.id) }}"
+              class="btn btn-primary btn-sm rounded-pill px-3 fw-semibold">
               <i class="fas fa-chart-bar me-1"></i> Submissions &amp; Grade
             </a>
-            <a href="{{ url_for('faculty_test_manage', test_id=t.id, tab='proctoring') }}" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-semibold">
+            <a href="{{ url_for('faculty_test_manage', test_id=t.id, tab='proctoring') }}"
+              class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-semibold">
               <i class="fas fa-eye me-1"></i> Proctoring
             </a>
           </div>
           <div class="d-flex gap-1">
-            <a href="{{ url_for('faculty_test_edit', test_id=t.id) }}" class="btn btn-outline-secondary btn-sm rounded-pill px-2.5" title="Edit Test">
+            <a href="{{ url_for('faculty_test_edit', test_id=t.id) }}"
+              class="btn btn-outline-secondary btn-sm rounded-pill px-2.5" title="Edit Test">
               <i class="fas fa-pen"></i>
             </a>
-            <form method="POST" action="{{ url_for('faculty_test_delete', test_id=t.id) }}" onsubmit="return confirm('Delete this test and all student submissions?');">
+            <form method="POST" action="{{ url_for('faculty_test_delete', test_id=t.id) }}"
+              onsubmit="return confirm('Delete this test and all student submissions?');">
               <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill px-2.5" title="Delete Test">
                 <i class="fas fa-trash"></i>
               </button>
@@ -376,10 +403,12 @@
     <div class="mb-3 text-primary" style="font-size:3rem;">
       <i class="fas fa-file-signature"></i>
     </div>
-    <h4 class="fw-bold">{% if view_filter == 'all' %}No Tests Created Yet{% else %}No {{ view_filter|capitalize }} Tests Found{% endif %}</h4>
+    <h4 class="fw-bold">{% if view_filter == 'all' %}No Tests Created Yet{% else %}No {{ view_filter|capitalize }} Tests
+      Found{% endif %}</h4>
     <p class="text-muted mx-auto" style="max-width:480px; margin: 2%;">
       {% if view_filter == 'all' %}
-      Build your first MCQ, Q&amp;A, or Coding assessment with camera verification, full-screen monitoring, and automatic 5-warning termination.
+      Build your first MCQ, Q&amp;A, or Coding assessment with camera verification, full-screen monitoring, and
+      automatic 5-warning termination.
       {% else %}
       No tests currently match this category. Switch tabs above or create a new test.
       {% endif %}

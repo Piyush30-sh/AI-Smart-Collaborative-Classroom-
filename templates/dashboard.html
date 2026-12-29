@@ -7,53 +7,94 @@
   .deadline-item {
     transition: all 0.2s ease;
   }
+
   .deadline-item.status-overdue {
-    background: var(--bs-danger-bg-subtle, rgba(239,68,68,0.1)) !important;
-    border-color: rgba(239,68,68,0.3) !important;
+    background: var(--bs-danger-bg-subtle, rgba(239, 68, 68, 0.1)) !important;
+    border-color: rgba(239, 68, 68, 0.3) !important;
   }
-  .deadline-item.status-overdue .deadline-icon { color: #dc2626; }
-  .deadline-item.status-overdue .deadline-due-text { color: #ef4444; }
+
+  .deadline-item.status-overdue .deadline-icon {
+    color: #dc2626;
+  }
+
+  .deadline-item.status-overdue .deadline-due-text {
+    color: #ef4444;
+  }
 
   .deadline-item.status-today {
-    background: var(--bs-danger-bg-subtle, rgba(244,63,94,0.1)) !important;
-    border-color: rgba(244,63,94,0.3) !important;
+    background: var(--bs-danger-bg-subtle, rgba(244, 63, 94, 0.1)) !important;
+    border-color: rgba(244, 63, 94, 0.3) !important;
   }
-  .deadline-item.status-today .deadline-icon { color: #e11d48; }
-  .deadline-item.status-today .deadline-due-text { color: #f43f5e; }
+
+  .deadline-item.status-today .deadline-icon {
+    color: #e11d48;
+  }
+
+  .deadline-item.status-today .deadline-due-text {
+    color: #f43f5e;
+  }
 
   .deadline-item.status-tomorrow {
-    background: var(--bs-warning-bg-subtle, rgba(245,158,11,0.1)) !important;
-    border-color: rgba(245,158,11,0.3) !important;
+    background: var(--bs-warning-bg-subtle, rgba(245, 158, 11, 0.1)) !important;
+    border-color: rgba(245, 158, 11, 0.3) !important;
   }
-  .deadline-item.status-tomorrow .deadline-icon { color: #d97706; }
-  .deadline-item.status-tomorrow .deadline-due-text { color: #f59e0b; }
+
+  .deadline-item.status-tomorrow .deadline-icon {
+    color: #d97706;
+  }
+
+  .deadline-item.status-tomorrow .deadline-due-text {
+    color: #f59e0b;
+  }
 
   .deadline-item.status-upcoming {
-    background: var(--bs-success-bg-subtle, rgba(16,185,129,0.1)) !important;
-    border-color: rgba(16,185,129,0.3) !important;
+    background: var(--bs-success-bg-subtle, rgba(16, 185, 129, 0.1)) !important;
+    border-color: rgba(16, 185, 129, 0.3) !important;
   }
-  .deadline-item.status-upcoming .deadline-icon { color: #16a34a; }
-  .deadline-item.status-upcoming .deadline-due-text { color: #10b981; }
+
+  .deadline-item.status-upcoming .deadline-icon {
+    color: #16a34a;
+  }
+
+  .deadline-item.status-upcoming .deadline-due-text {
+    color: #10b981;
+  }
 
   .deadline-item.status-normal {
     background: var(--cls-bg) !important;
     border-color: var(--cls-border) !important;
   }
-  .deadline-item.status-normal .deadline-icon { color: #4f46e5; }
-  .deadline-item.status-normal .deadline-due-text { color: var(--cls-muted); }
+
+  .deadline-item.status-normal .deadline-icon {
+    color: #4f46e5;
+  }
+
+  .deadline-item.status-normal .deadline-due-text {
+    color: var(--cls-muted);
+  }
 
   .vclass-live-card {
     background: linear-gradient(135deg, rgba(220, 38, 38, 0.08), rgba(37, 99, 235, 0.06));
     border: 1.5px solid rgba(220, 38, 38, 0.35);
     border-radius: 16px;
   }
+
   .vclass-pulse-btn {
     animation: vclassBtnPulse 1.6s infinite;
   }
+
   @keyframes vclassBtnPulse {
-    0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.6); }
-    70% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+    0% {
+      box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.6);
+    }
+
+    70% {
+      box-shadow: 0 0 0 10px rgba(220, 38, 38, 0);
+    }
+
+    100% {
+      box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+    }
   }
 </style>
 {% endblock %}
@@ -75,7 +116,8 @@
         <span id="heroStreakBadge"
           class="badge fw-bold px-3 py-1 rounded-pill shadow-sm {% if st_status == 'active' %}hero-streak-pill--active{% else %}hero-streak-pill--pending{% endif %}"
           style="font-size: 0.8rem;">
-          <i class="fas fa-fire me-1 {% if st_status == 'active' %}text-danger{% else %}streak-flame--muted{% endif %}"></i>
+          <i
+            class="fas fa-fire me-1 {% if st_status == 'active' %}text-danger{% else %}streak-flame--muted{% endif %}"></i>
           {{ streak }} Day Streak
           {% if st_status == 'pending' and streak > 0 %}<small class="opacity-75 ms-1">(Pending)</small>{% endif %}
         </span>
@@ -142,7 +184,7 @@
           <span class="badge bg-danger px-3 py-2 rounded-pill">Removed (5 Warnings)</span>
           {% else %}
           <a href="{{ url_for('vclass_room', session_id=vs.id) }}"
-             class="btn btn-danger btn-sm rounded-pill px-3 py-2 fw-bold vclass-pulse-btn">
+            class="btn btn-danger btn-sm rounded-pill px-3 py-2 fw-bold vclass-pulse-btn">
             <i class="fas fa-video me-1"></i>LIVE – Join Now
           </a>
           {% endif %}
@@ -233,7 +275,8 @@
           </div>
         </div>
         <div class="d-flex align-items-baseline gap-2 mb-2">
-          <h2 class="h1 fw-bold mb-0" style="font-family: 'Plus Jakarta Sans', sans-serif;">{{ completed_count }}<span class="text-muted" style="font-size: 1.1rem; font-weight: 500;">/{{ total_tasks }}</span></h2>
+          <h2 class="h1 fw-bold mb-0" style="font-family: 'Plus Jakarta Sans', sans-serif;">{{ completed_count }}<span
+              class="text-muted" style="font-size: 1.1rem; font-weight: 500;">/{{ total_tasks }}</span></h2>
           <span class="badge rounded-pill bg-purple-subtle text-primary fw-semibold" style="font-size: 0.72rem;">
             {% if total_tasks > 0 %}{{ task_pct }}% Done{% else %}0 Tasks{% endif %}
           </span>
@@ -256,9 +299,11 @@
         class="stat-card h-100 anim-fade anim-delay-2 streak-card {% if st_status == 'active' %}streak-card--active{% elif st_status == 'broken' %}streak-card--broken{% else %}streak-card--pending{% endif %}">
         <div class="d-flex align-items-center justify-content-between mb-3">
           <div class="d-flex flex-column">
-            <span class="text-muted small fw-semibold text-uppercase" style="letter-spacing: 0.05em;">Current Streak</span>
+            <span class="text-muted small fw-semibold text-uppercase" style="letter-spacing: 0.05em;">Current
+              Streak</span>
             {% if st_longest and st_longest > 0 %}
-            <small class="text-muted" style="font-size: 0.7rem;">Best: {{ st_longest }} day{{ 's' if st_longest != 1 else '' }}</small>
+            <small class="text-muted" style="font-size: 0.7rem;">Best: {{ st_longest }} day{{ 's' if st_longest != 1
+              else '' }}</small>
             {% endif %}
           </div>
           <div id="streakIconBadge"
@@ -268,15 +313,16 @@
         </div>
 
         <div class="d-flex align-items-baseline gap-2 mb-2">
-          <h2 id="streakCountValue"
-            class="h1 fw-bold mb-0 streak-count-value"
+          <h2 id="streakCountValue" class="h1 fw-bold mb-0 streak-count-value"
             style="font-family: 'Plus Jakarta Sans', sans-serif;">
             {{ streak }}
           </h2>
-          <span class="small fw-semibold {% if st_status == 'active' %}text-warning-emphasis{% else %}text-muted{% endif %}">
+          <span
+            class="small fw-semibold {% if st_status == 'active' %}text-warning-emphasis{% else %}text-muted{% endif %}">
             Day{{ 's' if streak != 1 else '' }}
           </span>
-          <i class="fas fa-fire fs-5 {% if st_status == 'active' %}streak-flame--active{% else %}streak-flame--muted{% endif %}"></i>
+          <i
+            class="fas fa-fire fs-5 {% if st_status == 'active' %}streak-flame--active{% else %}streak-flame--muted{% endif %}"></i>
         </div>
 
         {% if st_status == 'active' %}
@@ -287,7 +333,8 @@
         {% elif streak > 0 %}
         <div class="badge rounded-pill px-2.5 py-1 fw-semibold streak-status-pill--pending w-100 text-wrap text-start"
           style="font-size: 0.74rem; line-height: 1.35;">
-          <i class="fas fa-hourglass-half me-1"></i>Today's streak pending &ndash; Complete 1 activity to reach {{ st_next }} days!
+          <i class="fas fa-hourglass-half me-1"></i>Today's streak pending &ndash; Complete 1 activity to reach {{
+          st_next }} days!
         </div>
         {% else %}
         <div class="badge rounded-pill px-2.5 py-1 fw-semibold streak-status-pill--pending w-100 text-wrap text-start"
@@ -536,15 +583,19 @@
           {% for t in pending_tasks %}
           <div class="student-roster-row d-flex align-items-center justify-content-between p-3 mb-2 rounded-3 border">
             <div class="d-flex align-items-center gap-3 overflow-hidden">
-              <div class="stat-icon-badge {% if t.item_type == 'classroom_assignment' %}icon-blue{% else %}icon-amber{% endif %}"
+              <div
+                class="stat-icon-badge {% if t.item_type == 'classroom_assignment' %}icon-blue{% else %}icon-amber{% endif %}"
                 style="width: 36px; height: 36px; font-size: 0.9rem; flex-shrink: 0;">
-                <i class="fas {% if t.item_type == 'classroom_assignment' %}fa-file-lines{% else %}fa-clipboard-list{% endif %}"></i>
+                <i
+                  class="fas {% if t.item_type == 'classroom_assignment' %}fa-file-lines{% else %}fa-clipboard-list{% endif %}"></i>
               </div>
               <div class="overflow-hidden">
                 <div class="d-flex align-items-center gap-2 mb-1">
                   <strong class="d-block text-truncate" style="font-size: 0.88rem;">{{ t.task_name }}</strong>
                   {% if t.item_type == 'classroom_assignment' %}
-                  <span class="badge rounded-pill bg-info-subtle text-info border border-info border-opacity-25 fw-semibold" style="font-size: 0.65rem; white-space:nowrap;">
+                  <span
+                    class="badge rounded-pill bg-info-subtle text-info border border-info border-opacity-25 fw-semibold"
+                    style="font-size: 0.65rem; white-space:nowrap;">
                     <i class="fas fa-chalkboard me-1"></i>Faculty
                   </span>
                   {% endif %}
@@ -557,8 +608,7 @@
             </div>
             {% if t.item_type == 'classroom_assignment' %}
             {# POST form for classroom assignment — routes to the correct handler #}
-            <form method="POST"
-              action="{{ url_for('complete_classroom_assignment', assignment_id=t.id) }}"
+            <form method="POST" action="{{ url_for('complete_classroom_assignment', assignment_id=t.id) }}"
               style="display:inline;">
               <button type="submit"
                 class="btn btn-sm btn-outline-success rounded-pill px-3 py-1 flex-shrink-0 d-flex align-items-center gap-1"
@@ -596,7 +646,8 @@
 
 <!-- ══ ONE-TIME "STREAK BROKEN" ANIMATED OVERLAY ══════════════════════ -->
 {% if streak_state and streak_state.streak_broken and streak_state.previous_streak %}
-<div id="streakBrokenOverlay" class="streak-broken-overlay d-none" role="dialog" aria-modal="true" aria-labelledby="streakBrokenTitle">
+<div id="streakBrokenOverlay" class="streak-broken-overlay d-none" role="dialog" aria-modal="true"
+  aria-labelledby="streakBrokenTitle">
   <div class="streak-broken-dialog">
     <span class="streak-ash-particle streak-ash-particle--1"></span>
     <span class="streak-ash-particle streak-ash-particle--2"></span>
@@ -609,7 +660,8 @@
       <span class="streak-crack-line"></span>
     </div>
 
-    <span class="badge rounded-pill bg-secondary bg-opacity-25 text-light border border-secondary border-opacity-50 px-3 py-1 mb-2"
+    <span
+      class="badge rounded-pill bg-secondary bg-opacity-25 text-light border border-secondary border-opacity-50 px-3 py-1 mb-2"
       style="font-size: 0.74rem; letter-spacing: 0.04em;">
       STREAK RESET
     </span>
@@ -624,7 +676,8 @@
 
     <div class="streak-broken-counter mb-4">
       <i class="fas fa-fire text-secondary"></i>
-      <span>Streak: <span id="streakBrokenDropNumber">{{ streak_state.previous_streak }}</span> &rarr; {{ streak }}</span>
+      <span>Streak: <span id="streakBrokenDropNumber">{{ streak_state.previous_streak }}</span> &rarr; {{ streak
+        }}</span>
     </div>
 
     <div>
