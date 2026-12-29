@@ -65,10 +65,12 @@
   <div
     class="faculty-header anim-fade d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-4">
     <div class="position-relative" style="z-index: 1;">
-      <div class="d-flex align-items-center gap-2 mb-2">
-        <span class="badge bg-light text-dark fw-bold px-3 py-1 rounded-pill shadow-sm" style="font-size: 0.8rem;">
-          <i class="fas fa-graduation-cap me-1 text-primary"></i> Student Portal
-        </span>
+      <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
+        <div class="d-inline-flex align-items-center gap-2 fw-bold text-uppercase"
+          style="font-size: 0.78rem; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.9); line-height: 1;">
+          <i class="fas fa-graduation-cap" style="font-size: 0.85rem; opacity: 0.95;"></i>
+          <span>Student Portal</span>
+        </div>
         {% set st_status = streak_state.status if streak_state else ('active' if streak > 0 else 'pending') %}
         <span id="heroStreakBadge"
           class="badge fw-bold px-3 py-1 rounded-pill shadow-sm {% if st_status == 'active' %}hero-streak-pill--active{% else %}hero-streak-pill--pending{% endif %}"
