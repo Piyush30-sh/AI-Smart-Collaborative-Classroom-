@@ -1,0 +1,311 @@
+{% extends "base.html" %}
+{% block title %}Live V-Class Host — {{ vclass.title }} | AI SmartClass{% endblock %}
+
+{% block extra_css %}
+<style>
+  .vclass-shell {
+    min-height: calc(100vh - 82px);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .vclass-topbar {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+    color: #fff;
+    border-radius: 16px;
+    padding: 0.9rem 1.25rem;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  }
+
+  .vclass-live-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #ef4444;
+    display: inline-block;
+    animation: vclassPulse 1.4s infinite;
+  }
+
+  @keyframes vclassPulse {
+    0% {
+      box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.75);
+    }
+
+    70% {
+      box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
+    }
+
+    100% {
+      box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+    }
+  }
+
+  .vclass-stage {
+    height: 660px;
+    min-height: 540px;
+    background: #0b1120;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+    display: flex;
+    flex-direction: column;
+  }
+  .webrtc-video-grid {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+    padding: 0.85rem;
+    overflow-y: auto;
+  }
+  .webrtc-tile {
+    position: relative;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #111827;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    min-height: 220px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .webrtc-video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .webrtc-avatar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .webrtc-avatar-circle {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #2563eb, #0ea5e9);
+    color: #fff;
+    font-weight: 800;
+    font-size: 1.65rem;
+    display: grid;
+    place-items: center;
+  }
+  .webrtc-tile-label {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    background: rgba(15, 23, 42, 0.78);
+    color: #fff;
+    padding: 0.28rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    backdrop-filter: blur(4px);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .webrtc-controls-bar {
+    background: rgba(15, 23, 42, 0.94);
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    padding: 0.7rem 1rem;
+  }
+
+  .vclass-sidebar {
+    height: 660px;
+    display: flex;
+    flex-direction: column;
+    border-radius: 16px;
+    background: var(--bs-body-bg);
+    border: 1px solid var(--bs-border-color);
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.06);
+  }
+
+  .vclass-roster-scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3 vclass-shell">
+
+  <!-- ── Top Meeting Control Bar ──────────────────────────────────────── -->
+  <div class="vclass-topbar d-flex flex-wrap align-items-center justify-content-between gap-3">
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <span
+        class="badge bg-danger bg-opacity-25 border border-danger text-white px-3 py-2 rounded-pill d-inline-flex align-items-center gap-2">
+        <span class="vclass-live-dot"></span>
+        <span class="fw-bold">LIVE V-CLASS</span>
+      </span>
+      <div>
+        <h5 class="mb-0 fw-bold text-white">{{ vclass.title }}</h5>
+        <div class="small text-white-50 d-flex flex-wrap align-items-center gap-2">
+          <span><i class="fas fa-chalkboard me-1"></i>{{ vclass.class_name }}</span>
+          <span>•</span>
+          <span class="font-monospace text-info fw-semibold">{{ vclass.class_code }}</span>
+          {% if vclass.proctored %}
+          <span>•</span>
+          <span class="badge bg-warning text-dark"><i class="fas fa-shield-halved me-1"></i>Face-Detection
+            Proctored</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="{{ url_for('vclass_report', session_id=vclass.id) }}" class="btn btn-sm quick-action-btn">
+        <i class="fas fa-file-excel"></i> Download .xlsx
+      </a>
+      {% if vclass.is_live %}
+      <button type="button" id="endVClassBtn" class="btn btn-sm quick-action-btn">
+        <i class="fas fa-stop-circle"></i> End Class &amp; Download Report
+      </button>
+      {% else %}
+      <span class="badge bg-secondary px-3 py-2 rounded-pill">Session Ended</span>
+      {% endif %}
+      <a href="{{ url_for('faculty_dashboard') }}" class="btn btn-sm quick-action-btn">
+        <i class="fas fa-arrow-left"></i> Dashboard
+      </a>
+    </div>
+  </div>
+
+  <!-- ── Main Workspace: Native WebRTC Stage + Live Sidebar ── -->
+  <div class="row g-3 flex-grow-1">
+    <div class="col-lg-8 col-xl-9">
+      <div class="vclass-stage">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 py-2 border-bottom border-secondary border-opacity-25 text-white small">
+          <div class="d-flex align-items-center gap-2">
+            <span class="badge bg-info-subtle text-info border border-info-subtle rounded-pill px-3 py-1" id="webrtcStatusBadge">
+              <i class="fas fa-circle-notch fa-spin me-1"></i>Initializing WebRTC...
+            </span>
+            <span class="text-white-50">Room: <strong class="font-monospace text-white">{{ vclass.room_name }}</strong></span>
+          </div>
+          <span class="badge bg-light bg-opacity-10 text-white rounded-pill px-3 py-1">
+            <i class="fas fa-users me-1"></i><span id="webrtcParticipantCount">1</span> Active Tile(s)
+          </span>
+        </div>
+
+        <div id="webrtcVideoGrid" class="webrtc-video-grid"></div>
+
+        <div class="webrtc-controls-bar d-flex flex-wrap justify-content-center align-items-center gap-2">
+          <button type="button" id="vcMicBtn" class="btn btn-light btn-sm rounded-pill px-3 fw-semibold">
+            <i class="fas fa-microphone me-1"></i>Mute
+          </button>
+          <button type="button" id="vcCamBtn" class="btn btn-light btn-sm rounded-pill px-3 fw-semibold">
+            <i class="fas fa-video me-1"></i>Camera
+          </button>
+          <button type="button" id="vcScreenBtn" class="btn btn-outline-info btn-sm rounded-pill px-3 fw-semibold">
+            <i class="fas fa-display me-1"></i>Share Screen
+          </button>
+          <button type="button" id="vcEndBtn" class="btn btn-danger btn-sm rounded-pill px-3 fw-semibold" title="End Call &amp; Download Report">
+            <i class="fas fa-phone-slash me-1"></i>End Call
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-4 col-xl-3">
+      <div class="vclass-sidebar p-3">
+        <ul class="nav nav-pills nav-fill gap-1 mb-3 p-1 rounded-3 bg-body-tertiary" role="tablist">
+          <li class="nav-item" role="presentation">
+            <button class="nav-link active py-1.5 small fw-semibold" data-bs-toggle="pill" data-bs-target="#facRosterPane" type="button" role="tab">
+              <i class="fas fa-users-viewfinder me-1"></i>Attendance
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link py-1.5 small fw-semibold" data-bs-toggle="pill" data-bs-target="#facChatPane" type="button" role="tab">
+              <i class="fas fa-comments me-1"></i>Live Chat
+            </button>
+          </li>
+        </ul>
+
+        <div class="tab-content flex-grow-1 d-flex flex-column overflow-hidden">
+          <div class="tab-pane fade show active flex-grow-1 d-flex flex-column overflow-hidden" id="facRosterPane" role="tabpanel">
+            <div class="row g-2 mb-3 text-center">
+              <div class="col-3">
+                <div class="p-2 rounded-3 bg-body-tertiary border">
+                  <div class="fw-bold fs-6" id="statEnrolled">{{ summary.total_enrolled }}</div>
+                  <div class="text-muted" style="font-size:0.65rem;">Enrolled</div>
+                </div>
+              </div>
+              <div class="col-3">
+                <div class="p-2 rounded-3 bg-success-subtle border border-success-subtle text-success">
+                  <div class="fw-bold fs-6" id="statPresent">{{ summary.total_present }}</div>
+                  <div class="text-muted" style="font-size:0.65rem;">Present</div>
+                </div>
+              </div>
+              <div class="col-3">
+                <div class="p-2 rounded-3 bg-secondary-subtle border">
+                  <div class="fw-bold fs-6" id="statAbsent">{{ summary.total_absent }}</div>
+                  <div class="text-muted" style="font-size:0.65rem;">Absent</div>
+                </div>
+              </div>
+              <div class="col-3">
+                <div class="p-2 rounded-3 bg-danger-subtle border border-danger-subtle text-danger">
+                  <div class="fw-bold fs-6" id="statRemoved">{{ summary.total_removed }}</div>
+                  <div class="text-muted" style="font-size:0.65rem;">Removed</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="text-uppercase text-muted fw-bold" style="font-size:0.72rem;letter-spacing:0.04em;">Enrolled Students</span>
+              <span class="badge bg-primary-subtle text-primary rounded-pill" style="font-size:0.68rem;">5s sync</span>
+            </div>
+            <div id="attendanceRosterList" class="vclass-roster-scroll mb-3">
+              <div class="text-center text-muted small py-4">Loading live roster...</div>
+            </div>
+
+            <div class="border-top pt-2">
+              <div class="text-uppercase text-muted fw-bold mb-2" style="font-size:0.72rem;letter-spacing:0.04em;">
+                <i class="fas fa-triangle-exclamation text-danger me-1"></i>Recent Proctoring Warnings
+              </div>
+              <div id="recentWarningsList" style="max-height: 140px; overflow-y: auto;">
+                <div class="text-muted small text-center py-2">No proctoring warnings logged yet.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-pane fade flex-grow-1 flex-column overflow-hidden" id="facChatPane" role="tabpanel">
+            <div id="vclassChatMessages" class="vclass-roster-scroll p-2 rounded-3 bg-body-tertiary border mb-2" style="min-height: 360px;">
+              <div class="text-center text-muted small py-5 js-chat-empty">No chat messages yet. Say hello to your class!</div>
+            </div>
+            <form id="vclassChatForm" class="d-flex gap-2">
+              <input type="text" id="vclassChatInput" class="form-control form-control-sm rounded-pill" placeholder="Type message to class..." autocomplete="off" />
+              <button type="submit" class="btn btn-primary btn-sm rounded-pill px-3"><i class="fas fa-paper-plane"></i></button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="{{ url_for('static', filename='js/vclass_webrtc.js') }}"></script>
+<script id="vclassRoomConfig" type="application/json">{{ {
+  "sessionId": vclass.id|int,
+  "role": "faculty",
+  "userId": session.get("user_id", 0)|int,
+  "roomName": vclass.room_name,
+  "userName": user_name,
+  "userEmail": user_email,
+  "proctored": (true if vclass.proctored else false),
+  "dashboardUrl": url_for('faculty_dashboard')
+} | tojson }}</script>
+<script>
+  document.addEventListener("DOMContentLoaded", function () {
+    const cfgEl = document.getElementById("vclassRoomConfig");
+    if (cfgEl) {
+      initVClassRoom(JSON.parse(cfgEl.textContent));
+    }
+  });
+</script>
+{% endblock %}

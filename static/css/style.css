@@ -53,7 +53,7 @@ body::after,
 }
 
 .main-content {
-  padding-top: 100px;
+  padding-top: 58px;
   /* Space below the three-part floating navbar. */
   min-height: 100vh;
 }

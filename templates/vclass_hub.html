@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% block title %}V-Class (Virtual Classroom) — AI SmartClass{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-4">
+  <div class="faculty-header mb-4 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+    <div>
+      <span class="badge bg-light text-dark fw-bold px-3 py-1 rounded-pill mb-2">
+        <i class="fas fa-video text-danger me-1"></i> V-Class Virtual Classroom
+      </span>
+      <h1 class="h2 fw-bold text-white mb-1">Live Virtual Classrooms</h1>
+      <p class="mb-0 text-white-50">
+        {% if is_faculty %}
+        Launch Google Meet-style live classes, track attendance in real time, and export Excel reports.
+        {% else %}
+        Join active live classes from your enrolled classrooms or review your past attendance.
+        {% endif %}
+      </p>
+    </div>
+    <a href="{{ url_for('faculty_dashboard' if is_faculty else 'dashboard') }}"
+       class="btn quick-action-btn">
+      <i class="fas fa-home"></i> Back to Dashboard
+    </a>
+  </div>
+
+  {% if is_faculty %}
+  <div class="row g-4">
+    <div class="col-lg-5">
+      <div class="dashboard-card">
+        <h5 class="fw-bold mb-1"><i class="fas fa-broadcast-tower text-danger me-2"></i>Start Live V-Class</h5>
+        <p class="small text-muted mb-3">Every enrolled student in the selected batch will receive an instant notification and live join link.</p>
+
+        {% if classrooms %}
+        <form method="POST" action="{{ url_for('vclass_start') }}">
+          <div class="mb-3">
+            <label class="form-label fw-semibold small">Class / Batch</label>
+            <select name="classroom_id" class="form-select" required>
+              <option value="">Select a classroom...</option>
+              {% for c in classrooms %}
+              <option value="{{ c.id }}">[{{ c.class_code }}] {{ c.class_name }} ({{ c.student_count }} students)</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label fw-semibold small">Session Title / Topic</label>
+            <input type="text" name="title" class="form-control" placeholder="e.g., Unit 3: Operating Systems Deadlocks" required>
+          </div>
+          <div class="form-check form-switch mb-4">
+            <input class="form-check-input" type="checkbox" role="switch" id="hubProctoredToggle" name="proctored" value="1">
+            <label class="form-check-label fw-semibold small" for="hubProctoredToggle">
+              Enable Face-Detection Proctoring (5-warning auto-removal)
+            </label>
+          </div>
+          <button type="submit" class="btn btn-danger w-100 rounded-pill py-2 fw-bold">
+            <i class="fas fa-video me-2"></i>Start Live V-Class Now
+          </button>
+        </form>
+        {% else %}
+        <div class="text-center py-4 text-muted">
+          <p class="mb-2">Create a classroom first before starting a V-Class.</p>
+          <a href="{{ url_for('classrooms') }}" class="btn btn-primary btn-sm rounded-pill">Create Classroom</a>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="col-lg-7">
+      <div class="dashboard-card">
+        <h5 class="fw-bold mb-3"><i class="fas fa-clock-rotate-left text-primary me-2"></i>Your V-Class Sessions</h5>
+        {% if vclass_sessions %}
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Batch</th>
+                <th>Status</th>
+                <th>Attendance</th>
+                <th class="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for vs in vclass_sessions %}
+              <tr>
+                <td>
+                  <div class="fw-semibold">{{ vs.title }}</div>
+                  <small class="text-muted">{{ vs.started_at }}</small>
+                  {% if vs.proctored %}
+                  <span class="badge bg-warning-subtle text-warning border ms-1" style="font-size:0.68rem;">Proctored</span>
+                  {% endif %}
+                </td>
+                <td><span class="badge bg-primary-subtle text-primary font-monospace">{{ vs.class_code }}</span></td>
+                <td>
+                  {% if vs.is_live %}
+                  <span class="badge bg-danger rounded-pill">LIVE</span>
+                  {% else %}
+                  <span class="badge bg-secondary-subtle text-secondary rounded-pill">Ended</span>
+                  {% endif %}
+                </td>
+                <td class="small">
+                  {{ vs.present_count }}/{{ vs.enrolled_count }} Present
+                  {% if vs.removed_count %}
+                  <span class="text-danger">({{ vs.removed_count }} removed)</span>
+                  {% endif %}
+                </td>
+                <td class="text-end">
+                  <div class="d-inline-flex gap-1">
+                    {% if vs.is_live %}
+                    <a href="{{ url_for('vclass_room', session_id=vs.id) }}" class="btn btn-sm btn-primary rounded-pill px-3">
+                      Join Host
+                    </a>
+                    {% endif %}
+                    <a href="{{ url_for('vclass_report', session_id=vs.id) }}" class="btn btn-sm btn-outline-success rounded-pill px-3" title="Download Excel Report">
+                      <i class="fas fa-file-excel"></i>
+                    </a>
+                    <form method="POST" action="{{ url_for('vclass_delete', session_id=vs.id) }}" style="display:inline;"
+                      onsubmit="return confirm('Delete this V-Class session and its attendance logs?');">
+                      <input type="hidden" name="next" value="vclass_hub">
+                      <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-2.5" title="Delete V-Class Session">
+                        <i class="fas fa-trash"></i>
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="text-center py-5 text-muted">No V-Class sessions started yet.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% else %}
+  <div class="row g-4">
+    <div class="col-12">
+      <div class="dashboard-card">
+        <h5 class="fw-bold mb-3"><i class="fas fa-circle text-danger me-2"></i>Live Classes Right Now</h5>
+        {% if live_vclass_sessions %}
+        <div class="row g-3">
+          {% for vs in live_vclass_sessions %}
+          <div class="col-md-6 col-lg-4">
+            <div class="p-3 rounded-4 border border-danger border-opacity-50 bg-danger-subtle bg-opacity-10 h-100 d-flex flex-column justify-content-between">
+              <div>
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <span class="badge bg-danger rounded-pill">LIVE</span>
+                  <span class="badge bg-light text-dark border font-monospace">{{ vs.class_code }}</span>
+                </div>
+                <h6 class="fw-bold mb-1">{{ vs.title }}</h6>
+                <div class="small text-muted mb-2">{{ vs.class_name }} • Prof. {{ vs.faculty_name }}</div>
+                {% if vs.proctored %}
+                <span class="badge bg-warning text-dark mb-2"><i class="fas fa-shield-halved me-1"></i>Face-Detection Proctored</span>
+                {% endif %}
+              </div>
+              {% if vs.removed_for_violation %}
+              <span class="badge bg-danger w-100 py-2">Removed (5 Warnings)</span>
+              {% else %}
+              <a href="{{ url_for('vclass_room', session_id=vs.id) }}" class="btn btn-danger w-100 rounded-pill fw-bold mt-2">
+                <i class="fas fa-video me-1"></i>LIVE – Join Now
+              </a>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-center py-4 text-muted">No live V-Class sessions are running for your enrolled classes right now.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="col-12">
+      <div class="dashboard-card">
+        <h5 class="fw-bold mb-3"><i class="fas fa-history text-primary me-2"></i>Past V-Class Attendance</h5>
+        {% if past_vclass_sessions %}
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Topic</th>
+                <th>Class</th>
+                <th>Instructor</th>
+                <th>Date</th>
+                <th>My Status</th>
+                <th>Warnings</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for ps in past_vclass_sessions %}
+              <tr>
+                <td class="fw-semibold">{{ ps.title }}</td>
+                <td><span class="badge bg-primary-subtle text-primary font-monospace">{{ ps.class_code }}</span></td>
+                <td>Prof. {{ ps.faculty_name }}</td>
+                <td class="small text-muted">{{ ps.started_at }}</td>
+                <td>
+                  {% if ps.my_removed %}
+                  <span class="badge bg-danger">Removed</span>
+                  {% elif ps.my_status == 'Present' %}
+                  <span class="badge bg-success">Present</span>
+                  {% else %}
+                  <span class="badge bg-secondary">Absent</span>
+                  {% endif %}
+                </td>
+                <td>{{ ps.my_warnings or 0 }} / 5</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="text-center py-4 text-muted">No past V-Class records yet.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

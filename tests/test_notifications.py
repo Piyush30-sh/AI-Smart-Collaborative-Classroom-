@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 import io
 import os
 import tempfile
@@ -13,6 +14,8 @@ def setup_app_module():
     os.environ["UPLOAD_FOLDER"] = upload_dir
     module = importlib.import_module("app")
     module.app.config.update(TESTING=True, SECRET_KEY="test-secret")
+    module.DATABASE = db_path
+    module.UPLOAD_FOLDER = upload_dir
     module.init_db()
     return module, db_path, upload_dir
 
@@ -83,7 +86,7 @@ class NotificationsTestCase(unittest.TestCase):
                 "target_student_id": "all",
                 "task_name": "Turing Machines Analysis",
                 "subject": "CompSci",
-                "deadline": "2026-11-30",
+                "deadline": (date.today() + timedelta(days=7)).strftime("%Y-%m-%d"),
                 "instructions": "Formalize the halting problem proof.",
             },
             follow_redirects=True,

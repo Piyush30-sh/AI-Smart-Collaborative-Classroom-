@@ -4611,7 +4611,7 @@ body {
 }
 
 .main-content {
-  padding-top: 70px;
+  padding-top: 58px;
   /* offset for fixed navbar */
   min-height: 100vh;
 }
@@ -5554,6 +5554,12 @@ html {
 
 [data-bs-theme="light"] #mainNav.navbar,
 [data-bs-theme="dark"] #mainNav.navbar {
+  position: fixed !important;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1030;
+  height: auto;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -6821,4 +6827,87 @@ h6,
 [data-bs-theme="dark"] .btn-outline-teal:hover {
   background-color: #0d9488;
   color: #ffffff;
+}
+
+/* ── Unified Hero / Panel Action Buttons ────────────────────────── */
+.quick-action-btn {
+  --panel-hover-color: #1d4ed8;
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  padding: 0.65rem 1.15rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: rgba(255, 255, 255, 0.16) !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
+  color: #ffffff !important;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+  text-decoration: none;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+              background-color 0.26s ease,
+              color 0.26s ease,
+              border-color 0.26s ease,
+              box-shadow 0.26s ease;
+}
+
+.planner-banner .quick-action-btn,
+.resource-header .quick-action-btn,
+.notes-hero .quick-action-btn,
+.student-tests-hero .quick-action-btn {
+  --panel-hover-color: #0f766e;
+}
+
+.quick-action-btn::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: skewX(-20deg);
+  transition: left 0.55s ease;
+  pointer-events: none;
+}
+
+.quick-action-btn i {
+  color: inherit !important;
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.quick-action-btn:hover,
+.quick-action-btn:focus-visible {
+  background: #ffffff !important;
+  border-color: #ffffff !important;
+  color: var(--panel-hover-color) !important;
+  transform: translateY(-3px);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.22);
+}
+
+.quick-action-btn:hover::before {
+  left: 140%;
+}
+
+.quick-action-btn:hover i {
+  transform: scale(1.16) rotate(-4deg);
+}
+
+.quick-action-btn:active {
+  transform: translateY(-1px) scale(0.98);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+}
+
+.quick-action-btn .badge {
+  background: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+  transition: background-color 0.26s ease, color 0.26s ease;
+}
+
+.quick-action-btn:hover .badge,
+.quick-action-btn:focus-visible .badge {
+  background: var(--panel-hover-color) !important;
+  color: #ffffff !important;
 }

@@ -61,36 +61,36 @@
             onsubmit="return confirm('End this live test now? Any active student attempts will be auto-submitted.');">
         <input type="hidden" name="action" value="end">
         <input type="hidden" name="next" value="{{ url_for('faculty_test_manage', test_id=test.id) }}">
-        <button type="submit" class="btn btn-warning text-dark rounded-pill px-3 fw-bold">
-          <i class="fas fa-stop me-1"></i> End Test
+        <button type="submit" class="btn quick-action-btn">
+          <i class="fas fa-stop"></i> End Test
         </button>
       </form>
       {% elif window_state == 'Upcoming' %}
       <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=test.id) }}" class="d-inline">
         <input type="hidden" name="action" value="activate">
         <input type="hidden" name="next" value="{{ url_for('faculty_test_manage', test_id=test.id) }}">
-        <button type="submit" class="btn btn-info text-dark rounded-pill px-3 fw-bold">
-          <i class="fas fa-play me-1"></i> Start Test Now
+        <button type="submit" class="btn quick-action-btn">
+          <i class="fas fa-play"></i> Start Test Now
         </button>
       </form>
       {% else %}
       <form method="POST" action="{{ url_for('faculty_test_toggle_status', test_id=test.id) }}" class="d-inline">
         <input type="hidden" name="action" value="reactivate">
         <input type="hidden" name="next" value="{{ url_for('faculty_test_manage', test_id=test.id) }}">
-        <button type="submit" class="btn btn-outline-light rounded-pill px-3 fw-bold">
-          <i class="fas fa-rotate-right me-1"></i> Re-Activate Test
+        <button type="submit" class="btn quick-action-btn">
+          <i class="fas fa-rotate-right"></i> Re-Activate Test
         </button>
       </form>
       {% endif %}
-      <a href="{{ url_for('faculty_test_edit', test_id=test.id) }}" class="btn btn-outline-light rounded-pill px-3">
-        <i class="fas fa-pen me-1"></i> Edit Test
+      <a href="{{ url_for('faculty_test_edit', test_id=test.id) }}" class="btn quick-action-btn">
+        <i class="fas fa-pen"></i> Edit Test
       </a>
-      <a href="{{ url_for('faculty_test_export_report', test_id=test.id) }}" class="btn btn-outline-light rounded-pill px-3">
-        <i class="fas fa-file-excel me-1"></i> Export Test Report
+      <a href="{{ url_for('faculty_test_export_report', test_id=test.id) }}" class="btn quick-action-btn">
+        <i class="fas fa-file-excel"></i> Export Test Report
       </a>
       <form method="POST" action="{{ url_for('faculty_test_publish_results', test_id=test.id) }}" class="d-inline">
-        <button type="submit" class="btn btn-success rounded-pill px-4 fw-bold shadow-sm">
-          <i class="fas fa-bullhorn me-1"></i> {% if test.results_published %}Re-publish Results{% else %}Publish Results{% endif %}
+        <button type="submit" class="btn quick-action-btn">
+          <i class="fas fa-bullhorn"></i> {% if test.results_published %}Re-publish Results{% else %}Publish Results{% endif %}
         </button>
       </form>
     </div>

@@ -97,9 +97,38 @@ gunicorn --bind 0.0.0.0:5000 app:app
 
 ## Project Structure
 
-- `app.py` - Main application entry point
-- `ai_engine/` - AI-powered scheduling and optimization
-- `templates/` - HTML templates for web UI
-- `static/` - CSS, JavaScript, and media assets
-- `utils/` - Helper utilities and productivity tracking
-- `tests/` - Comprehensive test suite
+```text
+AI-Smart-Collaborative-Classroom-/
+├── app.py                          # Application entry point & WSGI target (app:app)
+├── classroom_app/                  # Modular Flask backend package
+│   ├── __init__.py                 # Application factory (create_app), template filters, context processors
+│   ├── config.py                   # Environment & runtime paths (database, uploads, hosted detection)
+│   ├── database.py                 # SQLite connection helper, schema setup & migrations (init_db)
+│   ├── auth_utils.py               # Authentication decorators (login_required)
+│   ├── router.py                   # Lightweight domain router preserving Flask endpoint names
+│   ├── routes/                     # Feature-grouped HTTP route controllers
+│   │   ├── auth.py                 # Login, signup, logout, password reset, profile, settings
+│   │   ├── classrooms.py           # Classrooms, enrollment, chat, resources, assignments, submissions, preview
+│   │   ├── dashboard.py            # Landing page, student/faculty dashboards, unified resources view
+│   │   ├── notifications.py        # Study reminders & real-time notification APIs
+│   │   ├── planner.py              # Subjects, AI study planner, tasks, study sessions, data & CSV/ZIP exports
+│   │   ├── quizzes.py              # Practice & live quizzes, CodeQuest & quiz exports
+│   │   ├── revision_notes.py       # Private & classroom revision notes CRUD/preview/download
+│   │   ├── students.py             # Student roster & direct student-faculty chat APIs
+│   │   ├── tests.py                # Proctored online exams (faculty builder/evaluate/monitor + student exam APIs)
+│   │   └── vclass.py               # V-Class live virtual classroom, proctoring warnings & Excel reports
+│   └── services/                   # Domain business logic separated from HTTP handlers
+│       ├── classroom_service.py    # Class code generation & revision note access control
+│       ├── dashboard_service.py    # Student dashboard context aggregation
+│       ├── document_service.py     # PDF/DOCX/PPTX/XLSX/text preview & slide export
+│       ├── export_service.py       # Analytics dataframe builder
+│       ├── quiz_service.py         # Quiz source extraction, NLP fallback, sanitization & TXT export
+│       ├── schedule_service.py     # Missed-session auto-rescheduling & schedule regeneration
+│       ├── test_service.py         # Test question parsing, assignments, roster & student test queries
+│       └── vclass_service.py       # V-Class session lifecycle, attendance, warnings & openpyxl export
+├── ai_engine/                      # AI scheduling & MCQ generation engines
+├── utils/                          # Productivity tracker & test/proctoring helpers
+├── templates/                      # Jinja2 HTML templates
+├── static/                         # CSS, JavaScript, and uploaded media assets
+└── tests/                          # Automated test suite
+```

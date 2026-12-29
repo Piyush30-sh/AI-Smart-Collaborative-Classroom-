@@ -1,0 +1,299 @@
+/* ==========================================================================
+   Dynamic Student Streak States & "Streak Broken" Animation
+   ========================================================================== */
+
+.streak-card {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease, background 0.35s ease;
+}
+
+/* ── State 1: Pending Today (Dark / Muted / Grayscale) ────────────── */
+.streak-card--pending,
+.streak-card--broken {
+  border: 1.5px dashed #adb5bd !important;
+  background: linear-gradient(145deg, #f8f9fa 0%, #e9ecef 100%);
+}
+
+[data-bs-theme="dark"] .streak-card--pending,
+[data-bs-theme="dark"] .streak-card--broken {
+  border-color: #495057 !important;
+  background: linear-gradient(145deg, #1b2230 0%, #141923 100%);
+}
+
+.streak-card--pending .streak-count-value,
+.streak-card--broken .streak-count-value {
+  color: #212529;
+}
+
+[data-bs-theme="dark"] .streak-card--pending .streak-count-value,
+[data-bs-theme="dark"] .streak-card--broken .streak-count-value {
+  color: #ced4da;
+}
+
+.streak-icon-badge--pending {
+  background: rgba(73, 80, 87, 0.14);
+  color: #495057;
+  border: 1.5px dashed rgba(73, 80, 87, 0.45);
+  animation: streakPendingPulse 2.2s ease-in-out infinite;
+}
+
+[data-bs-theme="dark"] .streak-icon-badge--pending {
+  background: rgba(148, 163, 184, 0.14);
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.streak-flame--muted {
+  color: #495057;
+  filter: grayscale(100%);
+  opacity: 0.72;
+}
+
+[data-bs-theme="dark"] .streak-flame--muted {
+  color: #94a3b8;
+}
+
+.streak-status-pill--pending {
+  background: rgba(73, 80, 87, 0.12);
+  color: #343a40;
+  border: 1px solid rgba(73, 80, 87, 0.28);
+}
+
+[data-bs-theme="dark"] .streak-status-pill--pending {
+  background: rgba(148, 163, 184, 0.15);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.3);
+}
+
+.hero-streak-pill--pending {
+  background: #343a40 !important;
+  color: #f8f9fa !important;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+/* ── State 2: Active / Completed Today (Vibrant Fire Theme) ───────── */
+.streak-card--active {
+  border: 1.5px solid rgba(249, 115, 22, 0.45) !important;
+  background: linear-gradient(145deg, #fffaf0 0%, #fff1e0 55%, #ffedd5 100%);
+  box-shadow: 0 10px 26px -6px rgba(249, 115, 22, 0.24);
+}
+
+[data-bs-theme="dark"] .streak-card--active {
+  background: linear-gradient(145deg, #271a12 0%, #2f1b0f 55%, #3b1d0d 100%);
+  border-color: rgba(251, 146, 60, 0.5) !important;
+  box-shadow: 0 10px 26px -6px rgba(249, 115, 22, 0.22);
+}
+
+.streak-card--active .streak-count-value {
+  background: linear-gradient(135deg, #ea580c 0%, #f59e0b 65%, #fbbf24 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.streak-icon-badge--active {
+  background: linear-gradient(135deg, #f97316 0%, #f59e0b 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(249, 115, 22, 0.45);
+  animation: streakFireGlow 1.9s ease-in-out infinite;
+}
+
+.streak-flame--active {
+  color: #f97316;
+  filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.65));
+  animation: streakFlameFlicker 1.6s ease-in-out infinite;
+}
+
+.streak-status-pill--active {
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.16), rgba(245, 158, 11, 0.18));
+  color: #c2410c;
+  border: 1px solid rgba(249, 115, 22, 0.35);
+}
+
+[data-bs-theme="dark"] .streak-status-pill--active {
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.42);
+}
+
+.hero-streak-pill--active {
+  background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%) !important;
+  color: #111827 !important;
+  box-shadow: 0 4px 14px rgba(249, 115, 22, 0.4);
+}
+
+/* ── Increment Pop Animation (2 -> 3) ─────────────────────────────── */
+.streak-pop-animate {
+  animation: streakScalePop 0.72s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+@keyframes streakPendingPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(73, 80, 87, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(73, 80, 87, 0);
+  }
+}
+
+@keyframes streakFireGlow {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 4px 14px rgba(249, 115, 22, 0.42);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 22px rgba(245, 158, 11, 0.78);
+  }
+}
+
+@keyframes streakFlameFlicker {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  25% { transform: scale(1.08) rotate(-4deg); }
+  75% { transform: scale(1.05) rotate(4deg); }
+}
+
+@keyframes streakScalePop {
+  0% { transform: scale(0.72); opacity: 0.5; }
+  55% { transform: scale(1.24); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* ── Streak Broken Modal / Overlay & Shattering Extinguished Flame ──── */
+.streak-broken-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1090;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(6px);
+  animation: overlayFadeIn 0.28s ease-out forwards;
+}
+
+.streak-broken-overlay.is-closing {
+  opacity: 0;
+  transition: opacity 0.24s ease;
+}
+
+.streak-broken-dialog {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  max-width: 440px;
+  border-radius: 24px;
+  padding: 2.25rem 2rem 2rem;
+  text-align: center;
+  background: linear-gradient(165deg, #1f2937 0%, #111827 100%);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.65);
+  animation: streakCardShake 0.65s ease-out;
+}
+
+.streak-broken-flame-stage {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  margin: 0 auto 1.25rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(100, 116, 139, 0.28) 0%, rgba(15, 23, 42, 0) 70%);
+}
+
+.streak-broken-flame-icon {
+  font-size: 3.4rem;
+  color: #f97316;
+  animation: flameExtinguishCrack 1.35s ease-in-out forwards;
+}
+
+.streak-crack-line {
+  position: absolute;
+  width: 4px;
+  height: 62px;
+  background: linear-gradient(to bottom, transparent, #e2e8f0, #0f172a, transparent);
+  transform: rotate(24deg) scaleY(0);
+  border-radius: 4px;
+  opacity: 0;
+  animation: crackSlashAppear 0.55s ease-out 0.45s forwards;
+}
+
+.streak-ash-particle {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.streak-ash-particle--1 { left: 24%; top: 18%; animation: ashFallDown 1.6s ease-out 0.35s infinite; }
+.streak-ash-particle--2 { left: 52%; top: 10%; width: 5px; height: 5px; animation: ashFallDown 1.9s ease-out 0.55s infinite; }
+.streak-ash-particle--3 { left: 74%; top: 22%; width: 6px; height: 6px; animation: ashFallDown 1.7s ease-out 0.7s infinite; }
+.streak-ash-particle--4 { left: 36%; top: 26%; width: 4px; height: 4px; animation: ashFallDown 1.5s ease-out 0.85s infinite; }
+.streak-ash-particle--5 { left: 64%; top: 16%; width: 5px; height: 5px; animation: ashFallDown 2.0s ease-out 0.45s infinite; }
+
+.streak-broken-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 1.15rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+@keyframes overlayFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes streakCardShake {
+  0% { transform: scale(0.86) translateX(0); opacity: 0; }
+  30% { transform: scale(1.02) translateX(-8px); opacity: 1; }
+  45% { transform: translateX(7px); }
+  60% { transform: translateX(-5px); }
+  75% { transform: translateX(4px); }
+  100% { transform: scale(1) translateX(0); }
+}
+
+@keyframes flameExtinguishCrack {
+  0% {
+    color: #f97316;
+    transform: scale(1.22);
+    filter: drop-shadow(0 0 18px rgba(249, 115, 22, 0.85));
+  }
+  40% {
+    color: #9ca3af;
+    transform: scale(0.95) rotate(-8deg);
+    filter: grayscale(70%);
+  }
+  65% {
+    color: #64748b;
+    transform: scale(1.04) rotate(6deg);
+    filter: grayscale(100%);
+  }
+  100% {
+    color: #475569;
+    transform: scale(0.9) rotate(0deg);
+    opacity: 0.55;
+    filter: grayscale(100%);
+  }
+}
+
+@keyframes crackSlashAppear {
+  0% { transform: rotate(24deg) scaleY(0); opacity: 0; }
+  60% { transform: rotate(24deg) scaleY(1.1); opacity: 0.95; }
+  100% { transform: rotate(24deg) scaleY(1); opacity: 0.75; }
+}
+
+@keyframes ashFallDown {
+  0% { transform: translateY(0) scale(1); opacity: 0.85; }
+  100% { transform: translateY(90px) translateX(12px) scale(0.3); opacity: 0; }
+}

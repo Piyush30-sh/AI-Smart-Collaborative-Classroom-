@@ -1,0 +1,295 @@
+{% extends "base.html" %}
+{% block title %}Live V-Class — {{ vclass.title }} | AI SmartClass{% endblock %}
+
+{% block extra_css %}
+<style>
+  .vclass-shell {
+    min-height: calc(100vh - 82px);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .vclass-topbar {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+    color: #fff;
+    border-radius: 16px;
+    padding: 0.9rem 1.25rem;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  }
+
+  .vclass-live-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #ef4444;
+    display: inline-block;
+    animation: vclassPulse 1.4s infinite;
+  }
+
+  @keyframes vclassPulse {
+    0% {
+      box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.75);
+    }
+
+    70% {
+      box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
+    }
+
+    100% {
+      box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
+    }
+  }
+
+  .vclass-stage {
+    height: 650px;
+    min-height: 520px;
+    background: #0b1120;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .webrtc-video-grid {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+    padding: 0.85rem;
+    overflow-y: auto;
+  }
+
+  .webrtc-tile {
+    position: relative;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #111827;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    min-height: 220px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .webrtc-video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .webrtc-avatar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .webrtc-avatar-circle {
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #2563eb, #0ea5e9);
+    color: #fff;
+    font-weight: 800;
+    font-size: 1.65rem;
+    display: grid;
+    place-items: center;
+  }
+
+  .webrtc-tile-label {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    background: rgba(15, 23, 42, 0.78);
+    color: #fff;
+    padding: 0.28rem 0.65rem;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    backdrop-filter: blur(4px);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .webrtc-controls-bar {
+    background: rgba(15, 23, 42, 0.94);
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    padding: 0.7rem 1rem;
+  }
+
+  .vclass-chat-box {
+    height: 240px;
+    overflow-y: auto;
+  }
+
+  .proctor-webcam-box {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    border-radius: 12px;
+    background: #0f172a;
+    border: 2px solid #22c55e;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4 py-3 vclass-shell">
+
+  <!-- ── Top Meeting Bar ──────────────────────────────────────────────── -->
+  <div class="vclass-topbar d-flex flex-wrap align-items-center justify-content-between gap-3">
+    <div class="d-flex flex-wrap align-items-center gap-3">
+      <span
+        class="badge bg-danger bg-opacity-25 border border-danger text-white px-3 py-2 rounded-pill d-inline-flex align-items-center gap-2">
+        <span class="vclass-live-dot"></span>
+        <span class="fw-bold">LIVE V-CLASS</span>
+      </span>
+      <div>
+        <h5 class="mb-0 fw-bold text-white">{{ vclass.title }}</h5>
+        <div class="small text-white-50 d-flex flex-wrap align-items-center gap-2">
+          <span><i class="fas fa-chalkboard me-1"></i>{{ vclass.class_name }}</span>
+          <span>•</span>
+          <span class="font-monospace text-info fw-semibold">{{ vclass.class_code }}</span>
+          <span>•</span>
+          <span><i class="fas fa-user-tie me-1"></i>Prof. {{ vclass.faculty_name }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      {% if vclass.proctored %}
+      <span id="proctorFaceStatus" class="badge rounded-pill px-3 py-2 bg-warning text-dark fw-semibold">
+        <i class="fas fa-spinner fa-spin me-1"></i>Starting Face Proctoring...
+      </span>
+      <span class="vclass-warning-pill badge rounded-pill px-3 py-2 bg-light text-dark border fw-bold">
+        <i class="fas fa-triangle-exclamation text-warning me-1"></i>
+        Warnings: <span id="proctorWarningCount">{{ attendance.warning_count|default(0) }} / {{ max_warnings }}</span>
+      </span>
+      {% else %}
+      <span class="badge rounded-pill px-3 py-2 bg-success bg-opacity-25 text-white border border-success-subtle">
+        <i class="fas fa-check-circle me-1"></i>Attendance Recorded
+      </span>
+      {% endif %}
+
+      <button type="button" id="leaveVClassBtn" class="btn btn-sm quick-action-btn">
+        <i class="fas fa-phone-slash"></i> Leave V-Class
+      </button>
+    </div>
+  </div>
+
+  <!-- ── Face-Detection Warning Alert Banner ──────────────────────────── -->
+  {% if vclass.proctored %}
+  <div id="proctorWarningBanner"
+    class="alert alert-danger border-0 shadow-sm rounded-4 d-none align-items-center gap-3 mb-0">
+    <i class="fas fa-triangle-exclamation fs-4"></i>
+    <div class="fw-bold" id="proctorWarningBannerText">
+      Warning: Face not detected! Please stay in front of the camera.
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- ── Main Workspace ───────────────────────────────────────────────── -->
+  <div class="row g-3 flex-grow-1">
+    <div class="col-lg-8 col-xl-9">
+      <div class="vclass-stage">
+        <div
+          class="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 py-2 border-bottom border-secondary border-opacity-25 text-white small">
+          <div class="d-flex align-items-center gap-2">
+            <span class="badge bg-info-subtle text-info border border-info-subtle rounded-pill px-3 py-1"
+              id="webrtcStatusBadge">
+              <i class="fas fa-circle-notch fa-spin me-1"></i>Initializing WebRTC...
+            </span>
+            <span class="text-white-50">Room: <strong class="font-monospace text-white">{{ vclass.room_name
+                }}</strong></span>
+          </div>
+          <span class="badge bg-light bg-opacity-10 text-white rounded-pill px-3 py-1">
+            <i class="fas fa-users me-1"></i><span id="webrtcParticipantCount">1</span> Active Tile(s)
+          </span>
+        </div>
+
+        <div id="webrtcVideoGrid" class="webrtc-video-grid"></div>
+
+        <div class="webrtc-controls-bar d-flex flex-wrap justify-content-center align-items-center gap-2">
+          <button type="button" id="vcMicBtn" class="btn btn-light btn-sm rounded-pill px-3 fw-semibold">
+            <i class="fas fa-microphone me-1"></i>Mute
+          </button>
+          <button type="button" id="vcCamBtn" class="btn btn-light btn-sm rounded-pill px-3 fw-semibold">
+            <i class="fas fa-video me-1"></i>Camera
+          </button>
+          <button type="button" id="vcScreenBtn" class="btn btn-outline-info btn-sm rounded-pill px-3 fw-semibold">
+            <i class="fas fa-display me-1"></i>Share Screen
+          </button>
+          <button type="button" id="vcEndBtn" class="btn btn-danger btn-sm rounded-pill px-3 fw-semibold" title="Cut / Leave Call">
+            <i class="fas fa-phone-slash me-1"></i>End Call
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-4 col-xl-3 d-flex flex-column gap-3">
+      {% if vclass.proctored %}
+      <div class="dashboard-card">
+        <h6 class="fw-bold mb-2 d-flex align-items-center gap-2">
+          <i class="fas fa-shield-halved text-primary"></i> AI Face Proctoring
+        </h6>
+        <video id="proctorCameraVideo" class="proctor-webcam-box mb-2" autoplay muted playsinline></video>
+        <div class="p-2.5 rounded-3 bg-body-tertiary border small">
+          <div class="fw-semibold mb-1"><i class="fas fa-circle-info text-primary me-1"></i>Rules</div>
+          <ul class="ps-3 mb-0 text-muted" style="font-size:0.75rem;">
+            <li>Presence checked every 1 second using your camera stream.</li>
+            <li>3+ continuous seconds away logs 1 warning (5 = removal).</li>
+          </ul>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="dashboard-card flex-grow-1 d-flex flex-column">
+        <h6 class="fw-bold mb-2 d-flex align-items-center gap-2">
+          <i class="fas fa-comments text-primary"></i> Live Class Chat
+        </h6>
+        <div id="vclassChatMessages" class="vclass-chat-box flex-grow-1 p-2 rounded-3 bg-body-tertiary border mb-2">
+          <div class="text-center text-muted small py-4 js-chat-empty">No chat messages yet.</div>
+        </div>
+        <form id="vclassChatForm" class="d-flex gap-2">
+          <input type="text" id="vclassChatInput" class="form-control form-control-sm rounded-pill"
+            placeholder="Message class..." autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm rounded-pill px-3"><i
+              class="fas fa-paper-plane"></i></button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+{% if vclass.proctored %}
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
+<script src="{{ url_for('static', filename='js/proctoring.js') }}"></script>
+{% endif %}
+<script src="{{ url_for('static', filename='js/vclass_webrtc.js') }}"></script>
+<script id="vclassRoomConfig" type="application/json">{{ {
+  "sessionId": vclass.id|int,
+  "role": "student",
+  "userId": session.get("user_id", 0)|int,
+  "roomName": vclass.room_name,
+  "userName": user_name,
+  "userEmail": user_email,
+  "proctored": (true if vclass.proctored else false),
+  "initialWarnings": (attendance.warning_count|default(0)|int),
+  "maxWarnings": (max_warnings|default(5)|int),
+  "dashboardUrl": url_for('dashboard')
+} | tojson }}</script>
+<script>
+  document.addEventListener("DOMContentLoaded", function () {
+    const cfgEl = document.getElementById("vclassRoomConfig");
+    if (cfgEl) {
+      initVClassRoom(JSON.parse(cfgEl.textContent));
+    }
+  });
+</script>
+{% endblock %}

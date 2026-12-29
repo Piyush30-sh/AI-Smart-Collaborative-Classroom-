@@ -2,6 +2,7 @@
 {% block title %}Student Dashboard — AI SmartClass{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/streak.css') }}" />
 <style>
   .deadline-item {
     transition: all 0.2s ease;
@@ -40,6 +41,20 @@
   }
   .deadline-item.status-normal .deadline-icon { color: #4f46e5; }
   .deadline-item.status-normal .deadline-due-text { color: var(--cls-muted); }
+
+  .vclass-live-card {
+    background: linear-gradient(135deg, rgba(220, 38, 38, 0.08), rgba(37, 99, 235, 0.06));
+    border: 1.5px solid rgba(220, 38, 38, 0.35);
+    border-radius: 16px;
+  }
+  .vclass-pulse-btn {
+    animation: vclassBtnPulse 1.6s infinite;
+  }
+  @keyframes vclassBtnPulse {
+    0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.6); }
+    70% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+  }
 </style>
 {% endblock %}
 
@@ -54,8 +69,13 @@
         <span class="badge bg-light text-dark fw-bold px-3 py-1 rounded-pill shadow-sm" style="font-size: 0.8rem;">
           <i class="fas fa-graduation-cap me-1 text-primary"></i> Student Portal
         </span>
-        <span class="badge bg-warning text-dark fw-bold px-3 py-1 rounded-pill shadow-sm" style="font-size: 0.8rem;">
-          <i class="fas fa-fire me-1 text-danger"></i> {{ streak }} Day Streak
+        {% set st_status = streak_state.status if streak_state else ('active' if streak > 0 else 'pending') %}
+        <span id="heroStreakBadge"
+          class="badge fw-bold px-3 py-1 rounded-pill shadow-sm {% if st_status == 'active' %}hero-streak-pill--active{% else %}hero-streak-pill--pending{% endif %}"
+          style="font-size: 0.8rem;">
+          <i class="fas fa-fire me-1 {% if st_status == 'active' %}text-danger{% else %}streak-flame--muted{% endif %}"></i>
+          {{ streak }} Day Streak
+          {% if st_status == 'pending' and streak > 0 %}<small class="opacity-75 ms-1">(Pending)</small>{% endif %}
         </span>
       </div>
       <h1 class="h2 fw-bold text-white mb-1" style="font-family: 'Plus Jakarta Sans', sans-serif;">
@@ -68,31 +88,68 @@
 
     <!-- Quick Action Launchers in Hero -->
     <div class="d-flex flex-wrap gap-2 position-relative" style="z-index: 1;">
-      <a href="{{ url_for('classrooms') }}"
-        class="btn btn-light rounded-pill px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm"
-        style="font-size: 0.88rem; color: #1e3a8a;">
-        <i class="fas fa-chalkboard text-primary"></i> My Classrooms
+      <a href="{{ url_for('classrooms') }}" class="btn quick-action-btn" style="font-size: 0.88rem;">
+        <i class="fas fa-chalkboard"></i> My Classrooms
       </a>
-      <a href="{{ url_for('planner') }}"
-        class="btn btn-outline-light rounded-pill px-3 py-2 fw-semibold d-flex align-items-center gap-2"
-        style="font-size: 0.88rem;">
-        <i class="fas fa-calendar-alt text-warning"></i> Study Planner
+      <a href="{{ url_for('planner') }}" class="btn quick-action-btn" style="font-size: 0.88rem;">
+        <i class="fas fa-calendar-alt"></i> Study Planner
       </a>
-      <a href="{{ url_for('quiz') }}"
-        class="btn btn-outline-light rounded-pill px-3 py-2 fw-semibold d-flex align-items-center gap-2"
-        style="font-size: 0.88rem;">
-        <i class="fas fa-circle-question text-info"></i> Practice Quiz
+      <a href="{{ url_for('quiz') }}" class="btn quick-action-btn" style="font-size: 0.88rem;">
+        <i class="fas fa-circle-question"></i> Practice Quiz
       </a>
-      <a href="{{ url_for('tests_hub') }}"
-        class="btn btn-warning text-dark rounded-pill px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm"
-        style="font-size: 0.88rem;">
+      <a href="{{ url_for('tests_hub') }}" class="btn quick-action-btn" style="font-size: 0.88rem;">
         <i class="fas fa-laptop-code"></i> My Tests
         {% if student_active_tests_count and student_active_tests_count > 0 %}
-        <span class="badge bg-dark text-white rounded-pill">{{ student_active_tests_count }}</span>
+        <span class="badge rounded-pill">{{ student_active_tests_count }}</span>
         {% endif %}
       </a>
     </div>
   </div>
+
+  <!-- ══ LIVE V-CLASS BANNER (if any enrolled class is live) ═══════════════ -->
+  {% if live_vclass_sessions %}
+  <div class="vclass-live-card p-3 p-md-4 mb-4 anim-fade">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <div class="d-flex align-items-center gap-2">
+        <span class="badge bg-danger rounded-pill px-3 py-1 fw-bold">
+          <i class="fas fa-circle me-1"></i>LIVE V-CLASS
+        </span>
+        <h5 class="fw-bold mb-0">Live Virtual Classroom in Progress</h5>
+      </div>
+      <a href="{{ url_for('vclass_hub') }}" class="small fw-semibold text-decoration-none">View V-Class Hub &rarr;</a>
+    </div>
+    <div class="row g-3">
+      {% for vs in live_vclass_sessions %}
+      <div class="col-md-6">
+        <div class="p-3 rounded-3 bg-body border d-flex flex-wrap align-items-center justify-content-between gap-3">
+          <div>
+            <div class="d-flex align-items-center gap-2 mb-1">
+              <span class="badge bg-primary-subtle text-primary font-monospace">{{ vs.class_code }}</span>
+              <strong class="text-truncate">{{ vs.title }}</strong>
+              {% if vs.proctored %}
+              <span class="badge bg-warning text-dark" style="font-size:0.7rem;">
+                <i class="fas fa-shield-halved me-1"></i>Proctored
+              </span>
+              {% endif %}
+            </div>
+            <small class="text-muted">
+              {{ vs.class_name }} • Prof. {{ vs.faculty_name }}
+            </small>
+          </div>
+          {% if vs.removed_for_violation %}
+          <span class="badge bg-danger px-3 py-2 rounded-pill">Removed (5 Warnings)</span>
+          {% else %}
+          <a href="{{ url_for('vclass_room', session_id=vs.id) }}"
+             class="btn btn-danger btn-sm rounded-pill px-3 py-2 fw-bold vclass-pulse-btn">
+            <i class="fas fa-video me-1"></i>LIVE – Join Now
+          </a>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
 
   <!-- ══ AUTO-RESCHEDULE ALERT (if any) ══════════════════════════════════ -->
   {% if rescheduled_count and rescheduled_count > 0 %}
@@ -188,24 +245,54 @@
 
     </div>
 
-    <!-- Card 4: Learning Streak -->
+    <!-- Card 4: Dynamic Learning Streak -->
     <div class="col-sm-6 col-xl-3">
-      <div class="stat-card h-100 anim-fade anim-delay-2">
+      {% set st_status = streak_state.status if streak_state else ('active' if streak > 0 else 'pending') %}
+      {% set st_next = streak_state.next_streak if streak_state else (streak + 1) %}
+      {% set st_longest = streak_state.longest_streak if streak_state else streak %}
+      <div id="streakDashboardCard"
+        class="stat-card h-100 anim-fade anim-delay-2 streak-card {% if st_status == 'active' %}streak-card--active{% elif st_status == 'broken' %}streak-card--broken{% else %}streak-card--pending{% endif %}">
         <div class="d-flex align-items-center justify-content-between mb-3">
-          <span class="text-muted small fw-semibold text-uppercase" style="letter-spacing: 0.05em;">Current
-            Streak</span>
-          <div class="stat-icon-badge icon-amber">
-            <i class="fas fa-bolt"></i>
+          <div class="d-flex flex-column">
+            <span class="text-muted small fw-semibold text-uppercase" style="letter-spacing: 0.05em;">Current Streak</span>
+            {% if st_longest and st_longest > 0 %}
+            <small class="text-muted" style="font-size: 0.7rem;">Best: {{ st_longest }} day{{ 's' if st_longest != 1 else '' }}</small>
+            {% endif %}
+          </div>
+          <div id="streakIconBadge"
+            class="stat-icon-badge {% if st_status == 'active' %}streak-icon-badge--active{% else %}streak-icon-badge--pending{% endif %}">
+            <i class="fas fa-fire"></i>
           </div>
         </div>
-        <div class="d-flex align-items-baseline gap-2 mb-1">
-          <h2 class="h1 fw-bold mb-0" style="font-family: 'Plus Jakarta Sans', sans-serif;">{{ streak }} <span
-              style="font-size: 1.2rem;">🔥</span></h2>
-          <span class="small text-muted">Days Active</span>
+
+        <div class="d-flex align-items-baseline gap-2 mb-2">
+          <h2 id="streakCountValue"
+            class="h1 fw-bold mb-0 streak-count-value"
+            style="font-family: 'Plus Jakarta Sans', sans-serif;">
+            {{ streak }}
+          </h2>
+          <span class="small fw-semibold {% if st_status == 'active' %}text-warning-emphasis{% else %}text-muted{% endif %}">
+            Day{{ 's' if streak != 1 else '' }}
+          </span>
+          <i class="fas fa-fire fs-5 {% if st_status == 'active' %}streak-flame--active{% else %}streak-flame--muted{% endif %}"></i>
         </div>
-        <p class="small text-muted mb-0" style="font-size: 0.78rem;">
-          <i class="fas fa-check-circle text-warning me-1"></i>Study daily to maintain momentum
-        </p>
+
+        {% if st_status == 'active' %}
+        <div class="badge rounded-pill px-2.5 py-1 fw-semibold streak-status-pill--active w-100 text-wrap text-start"
+          style="font-size: 0.74rem; line-height: 1.35;">
+          <i class="fas fa-check-circle me-1"></i>Streak active for today!
+        </div>
+        {% elif streak > 0 %}
+        <div class="badge rounded-pill px-2.5 py-1 fw-semibold streak-status-pill--pending w-100 text-wrap text-start"
+          style="font-size: 0.74rem; line-height: 1.35;">
+          <i class="fas fa-hourglass-half me-1"></i>Today's streak pending &ndash; Complete 1 activity to reach {{ st_next }} days!
+        </div>
+        {% else %}
+        <div class="badge rounded-pill px-2.5 py-1 fw-semibold streak-status-pill--pending w-100 text-wrap text-start"
+          style="font-size: 0.74rem; line-height: 1.35;">
+          <i class="fas fa-bolt me-1"></i>Complete 1 activity today to start your streak!
+        </div>
+        {% endif %}
       </div>
     </div>
 
@@ -505,10 +592,63 @@
 
 </div><!-- /container -->
 
+<!-- ══ ONE-TIME "STREAK BROKEN" ANIMATED OVERLAY ══════════════════════ -->
+{% if streak_state and streak_state.streak_broken and streak_state.previous_streak %}
+<div id="streakBrokenOverlay" class="streak-broken-overlay d-none" role="dialog" aria-modal="true" aria-labelledby="streakBrokenTitle">
+  <div class="streak-broken-dialog">
+    <span class="streak-ash-particle streak-ash-particle--1"></span>
+    <span class="streak-ash-particle streak-ash-particle--2"></span>
+    <span class="streak-ash-particle streak-ash-particle--3"></span>
+    <span class="streak-ash-particle streak-ash-particle--4"></span>
+    <span class="streak-ash-particle streak-ash-particle--5"></span>
+
+    <div class="streak-broken-flame-stage">
+      <i class="fas fa-fire streak-broken-flame-icon"></i>
+      <span class="streak-crack-line"></span>
+    </div>
+
+    <span class="badge rounded-pill bg-secondary bg-opacity-25 text-light border border-secondary border-opacity-50 px-3 py-1 mb-2"
+      style="font-size: 0.74rem; letter-spacing: 0.04em;">
+      STREAK RESET
+    </span>
+
+    <h3 id="streakBrokenTitle" class="fw-bold mb-2" style="font-family: 'Plus Jakarta Sans', sans-serif;">
+      Your {{ streak_state.previous_streak }}-day streak broke!
+    </h3>
+
+    <p class="text-white-50 small mb-3">
+      You missed a day, so your active streak cooled down. Every comeback starts with a single study session today.
+    </p>
+
+    <div class="streak-broken-counter mb-4">
+      <i class="fas fa-fire text-secondary"></i>
+      <span>Streak: <span id="streakBrokenDropNumber">{{ streak_state.previous_streak }}</span> &rarr; {{ streak }}</span>
+    </div>
+
+    <div>
+      <button type="button" id="startFreshTodayBtn" class="btn btn-warning fw-bold rounded-pill px-4 py-2 shadow">
+        <i class="fas fa-bolt me-1"></i>Start Fresh Today
+      </button>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% endblock %}
 
 {% block extra_js %}
 <script id="weeklyData" type="application/json">{{ weekly_data | tojson }}</script>
+<script id="streakStateConfig" type="application/json">{{ {
+  "userId": session.get("user_id", 0),
+  "status": (streak_state.status if streak_state else "pending"),
+  "displayStreak": (streak_state.display_streak if streak_state else streak),
+  "nextStreak": (streak_state.next_streak if streak_state else (streak + 1)),
+  "streakBroken": (streak_state.streak_broken if streak_state else false),
+  "previousStreak": (streak_state.previous_streak if streak_state else 0),
+  "justIncremented": (streak_state.just_incremented if streak_state else false),
+  "lastActivityDate": (streak_state.last_activity_date if streak_state else "")
+} | tojson }}</script>
+<script src="{{ url_for('static', filename='js/streak.js') }}"></script>
 <script>
   document.querySelectorAll('[data-progress-width]').forEach((bar) => {
     const value = Number(bar.dataset.progressWidth);

@@ -389,16 +389,16 @@
 
     <div class="d-flex flex-wrap gap-2">
       {% if is_faculty %}
-      <button type="button" class="btn btn-light text-primary fw-bold rounded-pill px-3.5 py-2 shadow-sm"
+      <button type="button" class="btn quick-action-btn"
         data-bs-toggle="modal" data-bs-target="#createQuizModal">
-        <i class="fas fa-plus-circle me-1"></i> Create Manual Quiz
+        <i class="fas fa-plus-circle"></i> Create Manual Quiz
       </button>
-      <button type="button" class="btn btn-outline-light rounded-pill px-3.5 py-2" onclick="switchToAiTab()">
-        <i class="fas fa-robot me-1"></i> Quize Generator via Pdf
+      <button type="button" class="btn quick-action-btn" onclick="switchToAiTab()">
+        <i class="fas fa-robot"></i> Quiz Generator via Pdf
       </button>
       {% else %}
-      <a href="#activeQuizzesSection" class="btn btn-light text-primary fw-bold rounded-pill px-3.5 py-2 shadow-sm">
-        <i class="fas fa-bolt me-1"></i> View Live Quizzes
+      <a href="#activeQuizzesSection" class="btn quick-action-btn">
+        <i class="fas fa-bolt"></i> View Live Quizzes
       </a>
       {% endif %}
     </div>

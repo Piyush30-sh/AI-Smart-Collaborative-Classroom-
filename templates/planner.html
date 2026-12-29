@@ -17,17 +17,6 @@
     color: rgba(255, 255, 255, 0.9);
     line-height: 1;
   }
-  .planner-banner-ghost-btn {
-    background: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.28);
-    color: #ffffff;
-    backdrop-filter: blur(6px);
-  }
-  .planner-banner-ghost-btn:hover {
-    background: rgba(255, 255, 255, 0.24);
-    color: #ffffff;
-    border-color: rgba(255, 255, 255, 0.45);
-  }
 </style>
 {% endblock %}
 
@@ -42,23 +31,23 @@
         <span>Study &amp; Task Workspace</span>
       </div>
       <h1 class="h2 mb-1 fw-bold">Smart Study &amp; Task Planner</h1>
-      <p class="mb-0 text-white-50">Organize your subjects, manage deadlines &amp; tasks, and generate an adaptive daily study schedule.</p>
+      <p class="mb-0 text-white-50">Organize your subjects, manage deadlines &amp; tasks, <br> and generate an adaptive daily study schedule.</p>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
-      <button type="button" class="btn planner-banner-ghost-btn fw-semibold" data-bs-toggle="modal" data-bs-target="#addSubjectModal">
-        <i class="fas fa-plus me-1"></i>Add Subject
+      <button type="button" class="btn quick-action-btn" data-bs-toggle="modal" data-bs-target="#addSubjectModal">
+        <i class="fas fa-plus"></i> Add Subject
       </button>
-      <button type="button" class="btn planner-banner-ghost-btn fw-semibold" data-bs-toggle="modal" data-bs-target="#addTaskModal">
-        <i class="fas fa-tasks me-1"></i>Add Task
+      <button type="button" class="btn quick-action-btn" data-bs-toggle="modal" data-bs-target="#addTaskModal">
+        <i class="fas fa-tasks"></i> Add Task
       </button>
       <form action="{{ url_for('planner_reschedule_missed') }}" method="POST" class="d-inline">
-        <button type="submit" class="btn planner-banner-ghost-btn fw-semibold">
-          <i class="fas fa-shuffle me-1"></i>Reschedule Missed
+        <button type="submit" class="btn quick-action-btn">
+          <i class="fas fa-shuffle"></i> Reschedule Missed
         </button>
       </form>
       <form action="{{ url_for('generate_schedule_route') }}" method="POST" class="d-inline">
-        <button type="submit" class="btn btn-light fw-semibold shadow-sm" style="color: #0f766e;">
-          <i class="fas fa-robot me-1"></i>Generate Schedule
+        <button type="submit" class="btn quick-action-btn">
+          <i class="fas fa-robot"></i> Generate Schedule
         </button>
       </form>
     </div>

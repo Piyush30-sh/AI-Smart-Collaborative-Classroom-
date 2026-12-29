@@ -544,12 +544,8 @@
         </button>
         <button class="cls-tab-btn" data-tab="tab-resources" onclick="switchTab(this, 'tab-resources')">
           <i class="fas fa-folder-open me-1"></i> Study Materials &amp; Resources
-          <span class="badge rounded-pill bg-danger ms-1 d-none" id="resNewBadgeFaculty"
-            style="font-size: 0.65rem">NEW</span>
-          {% if classroom_resources %}
-          <span class="badge rounded-pill bg-primary ms-1" style="font-size: 0.68rem">{{ classroom_resources|length
-            }}</span>
-          {% endif %}
+          <span class="badge rounded-pill bg-primary ms-1 {% if not unread_resources_count %}d-none{% endif %}" id="resNewBadgeFaculty"
+            style="font-size: 0.68rem">{{ unread_resources_count|default(0) }}</span>
         </button>
         <button class="cls-tab-btn" data-tab="tab-tasks" onclick="switchTab(this, 'tab-tasks')">
           <i class="fas fa-tasks me-1"></i> Assignments Monitor
@@ -815,8 +811,19 @@
                     <i class="far fa-calendar-alt me-1"></i>{{ item.deadline }}
                   </td>
                   <td>
-                    {% if item.submission_id or item.status in ['Submitted', 'Reviewed', 'Completed'] %}
+                    {% if item.is_submitted %}
                     <div class="d-flex flex-column gap-1">
+                      {% if item.is_late %}
+                      <span
+                        class="badge rounded-pill bg-warning-subtle text-warning border border-warning-subtle px-2.5 py-1"
+                        style="
+                          font-size: 0.72rem;
+                          font-weight: 700;
+                          width: fit-content;
+                        ">
+                        <i class="fas fa-clock-rotate-left me-1"></i>Submitted Late
+                      </span>
+                      {% else %}
                       <span
                         class="badge rounded-pill bg-success-subtle text-success border border-success-subtle px-2.5 py-1"
                         style="
@@ -826,6 +833,12 @@
                         ">
                         <i class="fas fa-check-double me-1"></i>Submitted
                       </span>
+                      {% endif %}
+                      {% if item.formatted_submission_time %}
+                      <small class="text-muted" style="font-size: 0.7rem">
+                        on {{ item.formatted_submission_time }}
+                      </small>
+                      {% endif %}
                       {% if item.submission_grade %}
                       <span
                         class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle px-2 py-0.5"
@@ -834,6 +847,12 @@
                       </span>
                       {% endif %}
                     </div>
+                    {% elif item.is_overdue %}
+                    <span
+                      class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle px-2.5 py-1"
+                      style="font-size: 0.72rem; font-weight: 700">
+                      <i class="fas fa-circle-exclamation me-1"></i>Missed / Overdue
+                    </span>
                     {% elif item.status == 'In Progress' %}
                     <span class="badge rounded-pill bg-info-subtle text-info border border-info-subtle px-2.5 py-1"
                       style="font-size: 0.72rem">
@@ -887,6 +906,144 @@
           </div>
           {% endif %}
         </div>
+
+        {% if assignment_reports %}
+        <!-- Post-Due-Date & Live View Submissions / Results Section -->
+        <div class="cls-card p-4 mt-4">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div>
+              <h6 class="fw-bold mb-0" style="font-family: 'Plus Jakarta Sans', sans-serif">
+                <i class="fas fa-chart-bar text-primary me-2"></i>View Submissions &amp; Post-Due-Date Results
+              </h6>
+              <small class="text-muted">Live student-wise submission tracking from SQLite. Past-due assignments expand automatically.</small>
+            </div>
+            <span class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle px-3 py-1">
+              {{ assignment_reports|length }} Assignment{{ 's' if assignment_reports|length != 1 else '' }}
+            </span>
+          </div>
+
+          <div class="d-flex flex-column gap-3">
+            {% for rep in assignment_reports %}
+            <div class="border rounded-4 p-3 bg-body-tertiary">
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div>
+                  <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <span class="fw-bold" style="font-size: 0.96rem">{{ rep.task_name }}</span>
+                    <span class="badge bg-secondary-subtle text-secondary border">{{ rep.subject }}</span>
+                    {% if rep.due_date_passed %}
+                    <span class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle">
+                      <i class="fas fa-calendar-times me-1"></i>Due Date Passed ({{ rep.deadline }}) — Report Ready
+                    </span>
+                    {% else %}
+                    <span class="badge rounded-pill bg-info-subtle text-info border border-info-subtle">
+                      <i class="far fa-calendar-alt me-1"></i>Due: {{ rep.deadline }}
+                    </span>
+                    {% endif %}
+                  </div>
+                  <div class="d-flex flex-wrap gap-2 mt-2">
+                    <span class="badge bg-light text-dark border px-2.5 py-1">
+                      <i class="fas fa-users text-primary me-1"></i>Total Enrolled: <strong>{{ rep.total_enrolled }}</strong>
+                    </span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1">
+                      <i class="fas fa-check-circle me-1"></i>Submitted: <strong>{{ rep.total_submitted }}</strong>
+                    </span>
+                    <span class="badge bg-warning-subtle text-warning border border-warning-subtle px-2.5 py-1">
+                      <i class="fas fa-clock-rotate-left me-1"></i>Late: <strong>{{ rep.total_late }}</strong>
+                    </span>
+                    <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2.5 py-1">
+                      <i class="fas fa-hourglass-end me-1"></i>Pending / Missed: <strong>{{ rep.total_pending }}</strong>
+                    </span>
+                  </div>
+                </div>
+                <button class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold"
+                        type="button"
+                        data-bs-toggle="collapse"
+                        data-bs-target="#assignReportCollapse{{ rep.report_index }}"
+                        aria-expanded="{{ 'true' if rep.due_date_passed else 'false' }}">
+                  <i class="fas fa-table-list me-1"></i>View Submissions / Results
+                </button>
+              </div>
+
+              <div class="collapse {% if rep.due_date_passed %}show{% endif %} mt-3"
+                   id="assignReportCollapse{{ rep.report_index }}">
+                <div class="table-responsive bg-body rounded-3 border">
+                  <table class="table table-sm cls-table align-middle mb-0">
+                    <thead>
+                      <tr>
+                        <th>Student Name</th>
+                        <th>User ID</th>
+                        <th>Status</th>
+                        <th>Submitted At</th>
+                        <th class="text-end">Submitted Work</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for stu in rep.students %}
+                      <tr>
+                        <td>
+                          <div class="fw-semibold" style="font-size: 0.85rem">{{ stu.student_name }}</div>
+                          <div class="text-muted" style="font-size: 0.72rem">{{ stu.student_email }}</div>
+                        </td>
+                        <td><span class="badge bg-light text-dark border font-monospace">#{{ stu.student_id }}</span></td>
+                        <td>
+                          {% if stu.status == 'Submitted' %}
+                          <span class="badge rounded-pill bg-success-subtle text-success border border-success-subtle">
+                            <i class="fas fa-check me-1"></i>Submitted
+                          </span>
+                          {% elif stu.status == 'Submitted Late' %}
+                          <span class="badge rounded-pill bg-warning-subtle text-warning border border-warning-subtle">
+                            <i class="fas fa-clock-rotate-left me-1"></i>Submitted Late
+                          </span>
+                          {% else %}
+                          <span class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle">
+                            <i class="fas fa-times-circle me-1"></i>Not Submitted
+                          </span>
+                          {% endif %}
+                        </td>
+                        <td class="small text-muted" style="white-space: nowrap;">
+                          {{ stu.submitted_at_display }}
+                        </td>
+                        <td class="text-end">
+                          {% if stu.submission_id %}
+                          <div class="d-inline-flex gap-1 align-items-center">
+                            {% if stu.submission_file_path %}
+                            <a href="{{ url_for('preview_classroom_submission', submission_id=stu.submission_id) }}"
+                               target="_blank"
+                               class="btn btn-sm btn-outline-primary rounded-pill px-2 py-0.5"
+                               style="font-size: 0.72rem">
+                              <i class="fas fa-eye me-1"></i>File
+                            </a>
+                            <a href="{{ url_for('download_classroom_submission', submission_id=stu.submission_id) }}"
+                               class="btn btn-sm btn-primary rounded-pill px-2 py-0.5"
+                               style="font-size: 0.72rem">
+                              <i class="fas fa-download"></i>
+                            </a>
+                            {% endif %}
+                            {% if stu.assignment_id %}
+                            <button type="button"
+                                    class="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0.5"
+                                    style="font-size: 0.72rem"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#submissionReviewModal{{ stu.assignment_id }}">
+                              View Answer
+                            </button>
+                            {% endif %}
+                          </div>
+                          {% else %}
+                          <span class="text-muted small">—</span>
+                          {% endif %}
+                        </td>
+                      </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
       </div>
 
       <!-- TAB: Study Materials & Resources (Faculty) ────────────────── -->
@@ -1261,12 +1418,8 @@
         <button class="cls-tab-btn active" data-tab="tab-student-materials"
           onclick="switchTab(this, 'tab-student-materials')">
           <i class="fas fa-folder-open me-1"></i> Study Materials &amp; Notes
-          <span class="badge rounded-pill bg-danger ms-1 d-none" id="resNewBadgeStudent"
-            style="font-size: 0.65rem">NEW</span>
-          {% if classroom_resources %}
-          <span class="badge rounded-pill bg-primary ms-1" style="font-size: 0.68rem">{{ classroom_resources|length
-            }}</span>
-          {% endif %}
+          <span class="badge rounded-pill bg-primary ms-1 {% if not unread_resources_count %}d-none{% endif %}" id="resNewBadgeStudent"
+            style="font-size: 0.68rem">{{ unread_resources_count|default(0) }}</span>
         </button>
         <button class="cls-tab-btn" data-tab="tab-student-tasks" onclick="switchTab(this, 'tab-student-tasks')">
           <i class="fas fa-tasks me-1"></i> Class Assignments
@@ -1283,6 +1436,21 @@
       <!-- TAB 1: Student Study Materials ─────────────────────── -->
       <div id="tab-student-materials" class="cls-tab-content anim-fade">
         <div class="cls-card p-4">
+          {% if unread_resources_count and unread_resources_count > 0 %}
+          <div id="unreadResourcesBanner"
+               class="alert alert-info border-0 shadow-sm rounded-4 d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+              <i class="fas fa-bell text-primary fs-5"></i>
+              <div>
+                <strong>New Classroom Resources Uploaded!</strong>
+                <span class="small ms-1">
+                  <span id="unreadResourcesBannerCount">{{ unread_resources_count }}</span> new study material{{ 's' if unread_resources_count != 1 else '' }} marked as viewed.
+                </span>
+              </div>
+            </div>
+          </div>
+          {% endif %}
+
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
             <div>
               <h5 class="fw-bold mb-1" style="font-family: 'Plus Jakarta Sans', sans-serif">
@@ -1324,9 +1492,14 @@
                       r.created_at[:10] if r.created_at else 'Recent' }}</small>
                   </div>
 
-                  <h6 class="fw-bold mb-1" style="font-size: 0.95rem; line-height: 1.35">
-                    {{ r.title }}
-                  </h6>
+                  <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                    <h6 class="fw-bold mb-0" style="font-size: 0.95rem; line-height: 1.35">
+                      {{ r.title }}
+                    </h6>
+                    {% if unread_resource_ids and r.id in unread_resource_ids %}
+                    <span class="badge rounded-pill bg-danger js-resource-new-pill" data-resource-id="{{ r.id }}" style="font-size: 0.65rem">NEW</span>
+                    {% endif %}
+                  </div>
 
                   {% if r.description %}
                   <p class="text-muted small mb-2" style="
@@ -1350,19 +1523,21 @@
                 </div>
 
                 <div class="pt-3 border-top mt-auto d-flex align-items-center justify-content-between gap-1">
-                  <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1"
+                  <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-2.5 py-1 js-resource-view-trigger"
                     style="font-size: 0.76rem; padding: 0.32rem 0.65rem" data-bs-toggle="modal"
-                    data-bs-target="#resourceModal{{ r.id }}">
+                    data-bs-target="#resourceModal{{ r.id }}" data-resource-id="{{ r.id }}">
                     <i class="fas fa-circle-info me-1"></i>Details
                   </button>
                   <div class="d-flex align-items-center gap-1">
                     <a href="{{ url_for('view_classroom_resource', resource_id=r.id) }}"
-                      class="btn btn-sm btn-outline-primary rounded-pill px-2.5 py-1"
+                      class="btn btn-sm btn-outline-primary rounded-pill px-2.5 py-1 js-resource-view-trigger"
+                      data-resource-id="{{ r.id }}"
                       style="font-size: 0.76rem; padding: 0.32rem 0.65rem">
                       <i class="fas fa-eye me-1"></i>Preview
                     </a>
                     <a href="{{ url_for('download_classroom_resource', resource_id=r.id) }}"
-                      class="btn btn-sm btn-primary rounded-pill px-2.5 py-1"
+                      class="btn btn-sm btn-primary rounded-pill px-2.5 py-1 js-resource-view-trigger"
+                      data-resource-id="{{ r.id }}"
                       style="font-size: 0.76rem; padding: 0.32rem 0.75rem">
                       <i class="fas fa-download me-1"></i>Download
                     </a>
@@ -1456,8 +1631,19 @@
                     <i class="far fa-calendar-alt me-1"></i>{{ item.deadline }}
                   </td>
                   <td>
-                    {% if item.submission_id or item.status in ['Submitted', 'Reviewed', 'Completed'] %}
+                    {% if item.is_submitted %}
                     <div class="d-flex flex-column gap-1">
+                      {% if item.is_late %}
+                      <span
+                        class="badge rounded-pill bg-warning-subtle text-warning border border-warning-subtle px-2.5 py-1"
+                        style="
+                          font-size: 0.72rem;
+                          font-weight: 700;
+                          width: fit-content;
+                        ">
+                        <i class="fas fa-clock-rotate-left me-1"></i>Submitted Late
+                      </span>
+                      {% else %}
                       <span
                         class="badge rounded-pill bg-success-subtle text-success border border-success-subtle px-2.5 py-1"
                         style="
@@ -1467,6 +1653,12 @@
                         ">
                         <i class="fas fa-check-double me-1"></i>Submitted
                       </span>
+                      {% endif %}
+                      {% if item.formatted_submission_time %}
+                      <small class="text-muted fw-semibold" style="font-size: 0.72rem">
+                        Submitted on {{ item.formatted_submission_time }}
+                      </small>
+                      {% endif %}
                       {% if item.submission_grade %}
                       <span
                         class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle px-2 py-0.5"
@@ -1475,6 +1667,12 @@
                       </span>
                       {% endif %}
                     </div>
+                    {% elif item.is_overdue %}
+                    <span
+                      class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle px-2.5 py-1"
+                      style="font-size: 0.72rem; font-weight: 700">
+                      <i class="fas fa-circle-exclamation me-1"></i>Missed / Overdue
+                    </span>
                     {% elif item.status == 'In Progress' %}
                     <span class="badge rounded-pill bg-info-subtle text-info border border-info-subtle px-2.5 py-1"
                       style="font-size: 0.72rem">
@@ -1490,13 +1688,19 @@
                   </td>
                   <td class="text-end">
                     <div class="d-flex gap-1 justify-content-end align-items-center">
+                      {% if item.is_submitted %}
+                      <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 fw-semibold"
+                        data-bs-toggle="modal" data-bs-target="#submitAssignmentModal{{ item.id }}"
+                        style="font-size: 0.78rem">
+                        <i class="fas fa-eye me-1"></i>View Submission
+                      </button>
+                      {% else %}
                       <button type="button" class="btn btn-sm btn-primary rounded-pill px-3 fw-semibold shadow-sm"
                         data-bs-toggle="modal" data-bs-target="#submitAssignmentModal{{ item.id }}"
                         style="font-size: 0.78rem">
-                        <i
-                          class="fas {% if item.submission_id %}fa-pen-to-square{% else %}fa-paper-plane{% endif %} me-1"></i>
-                        {% if item.submission_id %}Edit Submission{% else %}Submit Work{% endif %}
+                        <i class="fas fa-paper-plane me-1"></i>Submit Work
                       </button>
+                      {% endif %}
                       <form method="post" action="{{ url_for('borrow_classroom_assignment', assignment_id=item.id) }}">
                         <button type="submit" class="btn btn-sm rounded-pill px-2.5" style="
                             background: var(--cls-primary-light);
@@ -2152,19 +2356,30 @@
           </div>
 
           <!-- Existing Submission / Feedback Banner if present -->
-          {% if item.submission_id %}
-          <div class="p-3 bg-success-subtle border border-success-subtle rounded-3 mb-3">
+          {% if item.is_submitted %}
+          <div class="p-3 {% if item.is_late %}bg-warning-subtle border-warning-subtle{% else %}bg-success-subtle border-success-subtle{% endif %} border rounded-3 mb-3">
             <div class="d-flex align-items-center justify-content-between mb-1">
-              <span class="fw-bold text-success small"><i class="fas fa-check-circle me-1"></i>Previously
-                Submitted</span>
-              <span class="small text-muted" style="font-size: 0.72rem">{{ item.submission_time }}</span>
+              <span class="fw-bold {% if item.is_late %}text-warning{% else %}text-success{% endif %} small">
+                <i class="fas fa-check-circle me-1"></i>{% if item.is_late %}Submitted Late{% else %}Submitted{% endif %}
+              </span>
+              <span class="small text-muted fw-semibold" style="font-size: 0.74rem">
+                {{ item.formatted_submission_time or item.submission_time }}
+              </span>
             </div>
+            {% if item.submission_text %}
+            <div class="p-2 mt-2 bg-body rounded border small" style="white-space: pre-wrap;">{{ item.submission_text }}</div>
+            {% endif %}
             {% if item.submission_file_name %}
-            <div class="small text-muted mb-1">
+            <div class="small text-muted mt-2">
               Attached File: <strong>{{ item.submission_file_name }}</strong>
+              {% if item.submission_id %}
+              <a href="{{ url_for('preview_classroom_submission', submission_id=item.submission_id) }}" target="_blank"
+                class="ms-2 text-decoration-none text-primary fw-semibold"><i
+                  class="fas fa-eye me-1"></i>Preview</a>
               <a href="{{ url_for('download_classroom_submission', submission_id=item.submission_id) }}"
                 class="ms-2 text-decoration-none text-primary fw-semibold"><i
                   class="fas fa-download me-1"></i>Download</a>
+              {% endif %}
             </div>
             {% endif %}
             {% if item.submission_grade or item.submission_feedback %}
@@ -2182,8 +2397,42 @@
             </div>
             {% endif %}
           </div>
-          {% endif %}
 
+          {% if not item.submission_grade and item.status not in ('Reviewed', 'Completed') %}
+          <div class="d-flex justify-content-end mb-2">
+            <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3"
+              data-bs-toggle="collapse" data-bs-target="#editSubmissionBox{{ item.id }}">
+              <i class="fas fa-pen-to-square me-1"></i>Edit Submission
+            </button>
+          </div>
+          <div class="collapse" id="editSubmissionBox{{ item.id }}">
+            <div class="mb-3">
+              <label class="form-label small fw-semibold" style="color: var(--cls-muted)">
+                Update Text Response / Solution Notes
+              </label>
+              <textarea class="form-control" style="
+                  border-radius: 10px;
+                  background: var(--cls-bg);
+                  border: 1px solid var(--cls-border);
+                " rows="3" name="submission_text"
+                placeholder="Update explanation, notes, or code link...">{{ item.submission_text }}</textarea>
+            </div>
+            <div class="mb-2">
+              <label class="form-label small fw-semibold" style="color: var(--cls-muted)">
+                Replace Attached Deliverable (Optional)
+              </label>
+              <input type="file" class="form-control" style="border-radius: 10px; border: 1px solid var(--cls-border)"
+                name="submission_file"
+                accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.zip,.rar,.png,.jpg,.jpeg,.py,.js,.html,.css,.java,.cpp,.c,.md,.csv,.xlsx,.ipynb" />
+            </div>
+            <div class="text-end mt-2">
+              <button type="submit" class="btn btn-sm btn-primary rounded-pill px-4 fw-semibold">
+                <i class="fas fa-save me-1"></i>Save Updated Submission
+              </button>
+            </div>
+          </div>
+          {% endif %}
+          {% else %}
           <!-- Submission Inputs -->
           <div class="mb-3">
             <label class="form-label small fw-semibold" style="color: var(--cls-muted)">
@@ -2194,7 +2443,7 @@
                 background: var(--cls-bg);
                 border: 1px solid var(--cls-border);
               " rows="3" name="submission_text"
-              placeholder="Add explanation, notes, solution overview, or code repository link...">{{ item.submission_text }}</textarea>
+              placeholder="Add explanation, notes, solution overview, or code repository link..."></textarea>
           </div>
 
           <div class="mb-2">
@@ -2208,15 +2457,21 @@
               Supports code files (.py, .js, .cpp, .java), PDFs, Word docs, text files, archives (.zip), and images.
             </div>
           </div>
+          {% endif %}
         </div>
         <div class="modal-footer border-0 px-4 pb-4 pt-0 gap-2">
           <button type="button" class="btn btn-light rounded-pill px-4" data-bs-dismiss="modal">
-            Cancel
+            Close
           </button>
+          {% if not item.is_submitted %}
           <button type="submit" class="btn btn-primary rounded-pill px-4 fw-semibold shadow-sm">
-            <i class="fas fa-paper-plane me-1"></i>{% if item.submission_id %}Update Submission{% else %}Submit Work{%
-            endif %}
+            <i class="fas fa-paper-plane me-1"></i>Submit Work
           </button>
+          {% else %}
+          <button type="button" class="btn btn-success rounded-pill px-4 fw-semibold" disabled>
+            <i class="fas fa-check-double me-1"></i>Submitted
+          </button>
+          {% endif %}
         </div>
       </form>
     </div>
@@ -2823,53 +3078,6 @@
     }
   }
 
-  /* ─── Track Seen Study Materials / Resources per Classroom ─────── */
-  const currentClassId = Number(
-    "{{ selected_classroom.id if selected_classroom else 0 }}",
-  );
-  const currentUserId = Number(
-    "{{ session.user_id if session.user_id else 0 }}",
-  );
-  const latestResourceId = Number(
-    "{{ classroom_resources[0].id if (classroom_resources and classroom_resources|length > 0) else 0 }}",
-  );
-
-  function checkUnseenResources() {
-    if (!currentClassId || !latestResourceId) return;
-    const storageKey = `seen_res_${currentClassId}_${currentUserId}`;
-    const lastSeenId = parseInt(localStorage.getItem(storageKey) || "0", 10);
-
-    const badgeFaculty = document.getElementById("resNewBadgeFaculty");
-    const badgeStudent = document.getElementById("resNewBadgeStudent");
-
-    if (latestResourceId > lastSeenId) {
-      const isMaterialsActive = document.querySelector(
-        '[data-tab="tab-resources"].active, [data-tab="tab-student-materials"].active',
-      );
-      if (isMaterialsActive) {
-        localStorage.setItem(storageKey, latestResourceId.toString());
-        if (badgeFaculty) badgeFaculty.classList.add("d-none");
-        if (badgeStudent) badgeStudent.classList.add("d-none");
-      } else {
-        if (badgeFaculty) badgeFaculty.classList.remove("d-none");
-        if (badgeStudent) badgeStudent.classList.remove("d-none");
-      }
-    } else {
-      if (badgeFaculty) badgeFaculty.classList.add("d-none");
-      if (badgeStudent) badgeStudent.classList.add("d-none");
-    }
-  }
-
-  function markResourcesSeen() {
-    if (!currentClassId || !latestResourceId) return;
-    const storageKey = `seen_res_${currentClassId}_${currentUserId}`;
-    localStorage.setItem(storageKey, latestResourceId.toString());
-    const badgeFaculty = document.getElementById("resNewBadgeFaculty");
-    const badgeStudent = document.getElementById("resNewBadgeStudent");
-    if (badgeFaculty) badgeFaculty.classList.add("d-none");
-    if (badgeStudent) badgeStudent.classList.add("d-none");
-  }
-
   /* ─── Tab switcher with Auto Notification Clearing ──────────── */
   function switchTab(btn, tabId) {
     if (typeof btn === "string") {
@@ -2894,7 +3102,9 @@
     }
 
     if (tabId === "tab-resources" || tabId === "tab-student-materials") {
-      markResourcesSeen();
+      if (typeof window.markClassroomResourcesViewed === "function") {
+        window.markClassroomResourcesViewed(null);
+      }
     }
 
     if (
@@ -3047,7 +3257,6 @@
         }
       }, 250);
     }
-    checkUnseenResources();
     if (typeof loadFacultyChatHistory === "function") {
       loadFacultyChatHistory(true);
     }
@@ -3082,5 +3291,13 @@
     requestAnimationFrame(() => scrollChatToBottom(chatWin));
   }
 </script>
+<script id="classroomFeatureConfig" type="application/json">{{ {
+  "classId": (selected_classroom.id|int if selected_classroom else 0),
+  "classCode": (selected_classroom.class_code if selected_classroom else ""),
+  "userId": (session.user_id|int if session.user_id else 0),
+  "userType": user_type,
+  "unreadResourcesCount": (unread_resources_count|default(0)|int)
+} | tojson }}</script>
+<script src="{{ url_for('static', filename='js/classroom_features.js') }}"></script>
 {% endblock %}
 {% endblock %}

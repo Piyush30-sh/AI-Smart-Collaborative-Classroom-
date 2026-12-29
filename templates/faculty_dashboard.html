@@ -168,16 +168,6 @@
     color: #ffffff;
   }
 
-  .quick-action-btn {
-    border-radius: 12px;
-    padding: 0.65rem 1.1rem;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    transition: all 0.2s ease;
-  }
-
   .student-avatar {
     width: 36px;
     height: 36px;
@@ -287,14 +277,17 @@
         tasks.</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-      <a href="{{ url_for('classrooms') }}" class="btn btn-light text-primary quick-action-btn shadow-sm">
+      <a href="#vclassSection" class="btn quick-action-btn">
+        <i class="fas fa-video"></i> Start V-Class
+      </a>
+      <a href="{{ url_for('classrooms') }}" class="btn quick-action-btn">
         <i class="fas fa-plus-circle"></i> Create Classroom
       </a>
-      <a href="{{ url_for('tests_hub') }}" class="btn btn-warning text-dark quick-action-btn shadow-sm">
-        <i class="fas fa-file-signature"></i> Tests &amp; Proctoring
+      <a href="{{ url_for('tests_hub') }}" class="btn quick-action-btn">
+        <i class="fas fa-file-signature"></i> Tests
       </a>
-      <a href="{{ url_for('quiz') }}" class="btn btn-outline-light quick-action-btn">
-        <i class="fas fa-robot"></i> AI Quiz Generator
+      <a href="{{ url_for('quiz') }}" class="btn quick-action-btn">
+        <i class="fas fa-circle-question"></i> Quiz Generator
       </a>
     </div>
   </div>
@@ -338,8 +331,10 @@
         <div class="d-flex justify-content-between align-items-center">
           <div>
             <div class="text-muted small fw-semibold text-uppercase">Daily Hours</div>
-            <div class="h2 fw-bold mb-0 mt-1">{{ faculty_today_hours|default(0) }}<span style="font-size:1.1rem;">h</span></div>
-            <div class="small text-muted mt-1"><i class="fas fa-fire text-danger me-1"></i> {{ faculty_streak|default(0) }} day streak • {{ assignments|length }} tasks
+            <div class="h2 fw-bold mb-0 mt-1">{{ faculty_today_hours|default(0) }}<span
+                style="font-size:1.1rem;">h</span></div>
+            <div class="small text-muted mt-1"><i class="fas fa-fire text-danger me-1"></i> {{ faculty_streak|default(0)
+              }} day streak • {{ assignments|length }} tasks
             </div>
           </div>
           <div class="stat-icon-badge icon-purple">
@@ -355,7 +350,8 @@
           <div>
             <div class="text-muted small fw-semibold text-uppercase">Productivity</div>
             <div class="h2 fw-bold mb-0 mt-1">{{ engagement_score }}%</div>
-            <div class="small text-warning mt-1"><i class="fas fa-chart-line text-warning me-1"></i> Classroom &amp; student activity
+            <div class="small text-warning mt-1"><i class="fas fa-chart-line text-warning me-1"></i> Classroom &amp;
+              student activity
             </div>
           </div>
           <div class="stat-icon-badge icon-amber">
@@ -409,8 +405,10 @@
                   </div>
                 </div>
                 <div class="pt-2 border-top d-flex justify-content-between align-items-center">
-                  <small class="text-muted" style="font-size: 0.72rem;"><i class="far fa-clock me-1"></i>{{ c.created_at[:10] if c.created_at else 'Active' }}</small>
-                  <a href="{{ url_for('classrooms', class_id=c.id) }}" class="btn btn-sm btn-primary py-1 px-2" style="font-size: 0.78rem;">
+                  <small class="text-muted" style="font-size: 0.72rem;"><i class="far fa-clock me-1"></i>{{
+                    c.created_at[:10] if c.created_at else 'Active' }}</small>
+                  <a href="{{ url_for('classrooms', class_id=c.id) }}" class="btn btn-sm btn-primary py-1 px-2"
+                    style="font-size: 0.78rem;">
                     Manage <i class="fas fa-chevron-right ms-1"></i>
                   </a>
                 </div>
@@ -425,7 +423,8 @@
             <i class="fas fa-chalkboard"></i>
           </div>
           <h6>No Classrooms Created Yet</h6>
-          <p class="text-muted small">Create your first smart classroom to share study schedules, assignments and quizzes.</p>
+          <p class="text-muted small">Create your first smart classroom to share study schedules, assignments and
+            quizzes.</p>
           <a href="{{ url_for('classrooms') }}" class="btn btn-primary btn-sm">
             <i class="fas fa-plus me-1"></i> Create Classroom
           </a>
@@ -444,7 +443,9 @@
             </h5>
             <small class="text-muted">Weekly submission & completion rate</small>
           </div>
-          <span class="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 rounded-pill d-inline-flex align-items-center gap-1.5 fw-semibold" style="font-size: 0.76rem;">
+          <span
+            class="badge bg-success-subtle text-success border border-success-subtle px-2.5 py-1 rounded-pill d-inline-flex align-items-center gap-1.5 fw-semibold"
+            style="font-size: 0.76rem;">
             <i class="fas fa-circle text-success" style="font-size: 0.45rem;"></i> Live Insights
           </span>
         </div>
@@ -453,7 +454,9 @@
         <div class="row g-2 mb-2">
           <div class="col-4">
             <div class="analytics-stat-pill">
-              <div class="rounded-3 bg-primary bg-opacity-10 text-primary d-flex align-items-center justify-content-center flex-shrink-0" style="width: 34px; height: 34px; font-size: 0.9rem;">
+              <div
+                class="rounded-3 bg-primary bg-opacity-10 text-primary d-flex align-items-center justify-content-center flex-shrink-0"
+                style="width: 34px; height: 34px; font-size: 0.9rem;">
                 <i class="fas fa-tasks"></i>
               </div>
               <div class="text-truncate">
@@ -464,7 +467,9 @@
           </div>
           <div class="col-4">
             <div class="analytics-stat-pill">
-              <div class="rounded-3 bg-info bg-opacity-10 text-info d-flex align-items-center justify-content-center flex-shrink-0" style="width: 34px; height: 34px; font-size: 0.9rem;">
+              <div
+                class="rounded-3 bg-info bg-opacity-10 text-info d-flex align-items-center justify-content-center flex-shrink-0"
+                style="width: 34px; height: 34px; font-size: 0.9rem;">
                 <i class="fas fa-brain"></i>
               </div>
               <div class="text-truncate">
@@ -475,12 +480,14 @@
           </div>
           <div class="col-4">
             <div class="analytics-stat-pill">
-              <div class="rounded-3 bg-success bg-opacity-10 text-success d-flex align-items-center justify-content-center flex-shrink-0" style="width: 34px; height: 34px; font-size: 0.9rem;">
+              <div
+                class="rounded-3 bg-success bg-opacity-10 text-success d-flex align-items-center justify-content-center flex-shrink-0"
+                style="width: 34px; height: 34px; font-size: 0.9rem;">
                 <i class="fas fa-file-signature"></i>
               </div>
               <div class="text-truncate">
                 <div class="fw-bold fs-5 lh-1 text-body">{{ analytics.total_tests_resources if analytics else 0 }}</div>
-                <small class="text-muted" style="font-size: 0.7rem;">Tests &amp; Docs</small>
+                <small class="text-muted" style="font-size: 0.7rem;">Tests, V-Class &amp; Docs</small>
               </div>
             </div>
           </div>
@@ -492,10 +499,144 @@
         </div>
 
         <!-- Footer Note -->
-        <div class="d-flex justify-content-between align-items-center pt-2 mt-auto border-top text-muted small" style="font-size: 0.75rem;">
+        <div class="d-flex justify-content-between align-items-center pt-2 mt-auto border-top text-muted small"
+          style="font-size: 0.75rem;">
           <span><i class="fas fa-sync-alt text-primary me-1"></i>Live synced with classroom activity</span>
           <span class="badge bg-light text-muted border">Past 7 Days</span>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── V-Class (Virtual Classroom) Section ───────────────────────── -->
+  <div id="vclassSection" class="dashboard-card mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div>
+        <h5 class="mb-0 fw-bold d-flex align-items-center gap-2">
+          <i class="fas fa-video text-danger"></i> V-Class (Virtual Classroom)
+        </h5>
+        <small class="text-muted">Launch a Google Meet-style live classroom, notify enrolled students, and export Excel
+          attendance</small>
+      </div>
+      <a href="{{ url_for('vclass_hub') }}" class="btn btn-sm btn-outline-primary rounded-pill px-3">
+        Open V-Class Hub <i class="fas fa-arrow-right ms-1"></i>
+      </a>
+    </div>
+
+    <div class="row g-4 align-items-start">
+      <!-- Start Live V-Class Form -->
+      <div class="col-lg-5">
+        <div class="p-3 rounded-4 border bg-light-subtle">
+          <h6 class="fw-bold mb-3"><i class="fas fa-broadcast-tower text-danger me-1"></i> Start Live V-Class</h6>
+          {% if classrooms %}
+          <form method="POST" action="{{ url_for('vclass_start') }}">
+            <div class="mb-3">
+              <label for="vclassClassroomSelect" class="form-label small fw-semibold">Class / Batch</label>
+              <select id="vclassClassroomSelect" name="classroom_id" class="form-select" required>
+                <option value="">Select class code...</option>
+                {% for c in classrooms %}
+                <option value="{{ c.id }}">[{{ c.class_code }}] {{ c.class_name }} ({{ c.student_count }} students)
+                </option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="mb-3">
+              <label for="vclassTitleInput" class="form-label small fw-semibold">Session Title / Topic</label>
+              <input id="vclassTitleInput" type="text" name="title" class="form-control"
+                placeholder="e.g., Week 5: Graph Algorithms Live Lecture" required>
+            </div>
+            <div class="form-check form-switch mb-3">
+              <input class="form-check-input" type="checkbox" role="switch" id="vclassProctoredToggle" name="proctored"
+                value="1">
+              <label class="form-check-label small fw-semibold" for="vclassProctoredToggle">
+                Enable Face-Detection Proctoring (auto-remove after 5 warnings)
+              </label>
+            </div>
+            <button type="submit" class="btn btn-danger w-100 rounded-pill fw-bold py-2 shadow-sm">
+              <i class="fas fa-video me-2"></i>Start Live V-Class
+            </button>
+          </form>
+          {% else %}
+          <p class="small text-muted mb-2">Create a classroom first to start a live V-Class session.</p>
+          <a href="{{ url_for('classrooms') }}" class="btn btn-sm btn-primary rounded-pill">Create Classroom</a>
+          {% endif %}
+        </div>
+      </div>
+
+      <!-- Recent & Live V-Class Sessions -->
+      <div class="col-lg-7">
+        {% if vclass_sessions %}
+        <div class="table-responsive">
+          <table class="table table-custom align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th>Batch</th>
+                <th>Status</th>
+                <th>Attendance</th>
+                <th class="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for vs in vclass_sessions[:5] %}
+              <tr>
+                <td>
+                  <div class="fw-semibold text-truncate" style="max-width: 210px;">{{ vs.title }}</div>
+                  <small class="text-muted">{{ vs.started_at }}</small>
+                  {% if vs.proctored %}
+                  <span class="badge bg-warning-subtle text-warning border ms-1"
+                    style="font-size:0.68rem;">Proctored</span>
+                  {% endif %}
+                </td>
+                <td><span class="badge bg-primary-subtle text-primary font-monospace">{{ vs.class_code }}</span></td>
+                <td>
+                  {% if vs.is_live %}
+                  <span class="badge bg-danger rounded-pill">LIVE</span>
+                  {% else %}
+                  <span class="badge bg-secondary-subtle text-secondary rounded-pill">Ended</span>
+                  {% endif %}
+                </td>
+                <td class="small">{{ vs.present_count }}/{{ vs.enrolled_count }} Present</td>
+                <td class="text-end">
+                  <div class="d-inline-flex gap-1">
+                    {% if vs.is_live %}
+                    <a href="{{ url_for('vclass_room', session_id=vs.id) }}"
+                      class="btn btn-sm btn-primary rounded-pill px-2">
+                      Join
+                    </a>
+                    <form method="POST" action="{{ url_for('vclass_end', session_id=vs.id) }}" style="display:inline;">
+                      <input type="hidden" name="download_report" value="1">
+                      <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-2"
+                        title="End Class & Download Report">
+                        End
+                      </button>
+                    </form>
+                    {% endif %}
+                    <a href="{{ url_for('vclass_report', session_id=vs.id) }}"
+                      class="btn btn-sm btn-outline-success rounded-pill px-2" title="Download .xlsx Report">
+                      <i class="fas fa-file-excel"></i>
+                    </a>
+                    <form method="POST" action="{{ url_for('vclass_delete', session_id=vs.id) }}" style="display:inline;"
+                      onsubmit="return confirm('Delete this V-Class session and its attendance logs?');">
+                      <input type="hidden" name="next" value="faculty_dashboard">
+                      <button type="submit" class="btn btn-sm btn-outline-danger rounded-pill px-2" title="Delete V-Class Session">
+                        <i class="fas fa-trash"></i>
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="text-center py-4 text-muted border rounded-4 bg-light-subtle">
+          <i class="fas fa-video fa-2x mb-2 opacity-50"></i>
+          <p class="small mb-0">No V-Class sessions launched yet. Use the form on the left to start your first live
+            virtual class.</p>
+        </div>
+        {% endif %}
       </div>
     </div>
   </div>
@@ -531,7 +672,10 @@
               {% for a in assignments[:6] %}
               <tr>
                 <td class="fw-semibold">
-                  <div class="text-truncate" style="max-width: 200px;">{{ a.task_name }}</div>
+                  <a href="{{ url_for('classrooms', class_id=a.classroom_id, tab='tab-tasks') }}"
+                     class="text-decoration-none text-reset d-block text-truncate" style="max-width: 200px;">
+                    {{ a.task_name }}
+                  </a>
                   {% if a.attachment_name %}
                   <small class="text-muted"><i class="fas fa-paperclip me-1"></i>{{ a.attachment_name }}</small>
                   {% endif %}
@@ -544,14 +688,29 @@
                   </div>
                 </td>
                 <td>
-                  <span class="small {% if a.deadline < today_str %}text-danger fw-bold{% else %}text-muted{% endif %}">
+                  <span class="small {% if a.deadline < today_str and not a.is_submitted %}text-danger fw-bold{% else %}text-muted{% endif %}">
                     <i class="far fa-calendar me-1"></i>{{ a.deadline }}
                   </span>
                 </td>
                 <td>
-                  {% if a.status == 'Completed' %}
-                  <span class="badge bg-success-subtle text-success badge-status"><i
-                      class="fas fa-check me-1"></i>Done</span>
+                  {% if a.is_submitted %}
+                  <div class="d-flex flex-column gap-1">
+                    {% if a.is_late %}
+                    <span class="badge bg-warning-subtle text-warning badge-status" style="width: fit-content;">
+                      <i class="fas fa-clock-rotate-left me-1"></i>Submitted Late
+                    </span>
+                    {% else %}
+                    <span class="badge bg-success-subtle text-success badge-status" style="width: fit-content;">
+                      <i class="fas fa-check-double me-1"></i>Submitted
+                    </span>
+                    {% endif %}
+                    {% if a.formatted_submission_time %}
+                    <small class="text-muted" style="font-size: 0.7rem;">on {{ a.formatted_submission_time }}</small>
+                    {% endif %}
+                  </div>
+                  {% elif a.is_overdue %}
+                  <span class="badge bg-danger-subtle text-danger badge-status"><i
+                      class="fas fa-circle-exclamation me-1"></i>Missed / Overdue</span>
                   {% elif a.status == 'In Progress' or a.started == 1 %}
                   <span class="badge bg-info-subtle text-info badge-status"><i
                       class="fas fa-spinner fa-spin me-1"></i>In Progress</span>
@@ -588,7 +747,8 @@
             </div>
             <div>
               <div class="fw-bold">Create Proctored Test</div>
-              <small class="text-muted">{{ faculty_tests_count|default(0) }} tests • {{ faculty_terminated_count|default(0) }} termination alerts</small>
+              <small class="text-muted">{{ faculty_tests_count|default(0) }} tests • {{
+                faculty_terminated_count|default(0) }} termination alerts</small>
             </div>
           </a>
 
@@ -711,7 +871,7 @@
         labels: chartData.labels,
         datasets: [
           {
-            label: "Tasks & Submissions",
+            label: "Weekly Submissions & Tasks",
             data: chartData.assignments || [0, 0, 0, 0, 0, 0, 0],
             backgroundColor: "#2563eb",
             hoverBackgroundColor: "#1d4ed8",
@@ -721,7 +881,7 @@
             maxBarThickness: 14,
           },
           {
-            label: "Quizzes & Attempts",
+            label: "Quizzes & Quiz Attempts",
             data: chartData.quizzes || [0, 0, 0, 0, 0, 0, 0],
             backgroundColor: "#38bdf8",
             hoverBackgroundColor: "#0284c7",
@@ -731,7 +891,7 @@
             maxBarThickness: 14,
           },
           {
-            label: "Tests & Resources",
+            label: "Tests, V-Class & Docs",
             data: chartData.tests_resources || [0, 0, 0, 0, 0, 0, 0],
             backgroundColor: "#10b981",
             hoverBackgroundColor: "#059669",
