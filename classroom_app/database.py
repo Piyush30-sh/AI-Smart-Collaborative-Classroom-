@@ -23,7 +23,12 @@ def _get_fallback_db():
     if not uri:
         raise RuntimeError("MONGO_URI environment variable is not set.")
     if _fallback_client is None:
-        _fallback_client = MongoClient(uri, serverSelectionTimeoutMS=15000)
+        _fallback_client = MongoClient(
+            uri,
+            serverSelectionTimeoutMS=5000,
+            connectTimeoutMS=5000,
+            socketTimeoutMS=10000,
+        )
     db_name = os.getenv("MONGO_DB_NAME", "ai_smart_classroom").strip() or "ai_smart_classroom"
     return _fallback_client[db_name]
 

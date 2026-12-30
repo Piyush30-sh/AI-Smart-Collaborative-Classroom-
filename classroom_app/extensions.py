@@ -33,7 +33,12 @@ def init_mongo(app: Flask) -> None:
     if not mongo_uri:
         raise RuntimeError("MONGO_URI environment variable is not set.")
     app.config["MONGO_URI"] = mongo_uri
-    mongo.init_app(app)
+    mongo.init_app(
+        app,
+        serverSelectionTimeoutMS=5000,
+        connectTimeoutMS=5000,
+        socketTimeoutMS=10000,
+    )
 
 
 def get_mongo_db():
