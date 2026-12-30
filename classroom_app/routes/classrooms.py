@@ -2,6 +2,7 @@
 
 import mimetypes
 import os
+import re
 import secrets
 import time
 import uuid
@@ -12,7 +13,7 @@ from werkzeug.utils import secure_filename
 
 from classroom_app.auth_utils import login_required
 from classroom_app.config import resolve_upload_folder
-from classroom_app.database import get_db
+from classroom_app.database import get_db, now_str
 from classroom_app.router import Router
 from classroom_app.services.classroom_service import (
     build_faculty_assignment_reports,
@@ -23,6 +24,7 @@ from classroom_app.services.classroom_service import (
     mark_classroom_resources_viewed,
 )
 from classroom_app.services.document_service import extract_document_sections, safe_attachment_file
+from classroom_app.utils.mongo_helpers import serialize_doc, to_object_id
 
 router = Router("classrooms")
 
@@ -30,61 +32,52 @@ router = Router("classrooms")
 @router.route("/classrooms", methods=["GET", "POST"])
 @login_required
 def classrooms():
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     user_type = session.get("user_type", "student")
-    conn = get_db()
+    db = get_db()
 
     if request.method == "POST":
         if user_type == "faculty":
             class_name = request.form.get("class_name", "").strip()
             if not class_name:
-                conn.close()
                 flash("Please enter a classroom name.", "warning")
                 return redirect(url_for("classrooms"))
 
-            class_code = generate_unique_class_code(class_name, conn)
-
-            conn.execute(
-                "INSERT INTO classrooms (faculty_id, class_name, class_code) VALUES (?, ?, ?)",
-                (uid, class_name, class_code),
-            )
-            conn.commit()
+            class_code = generate_unique_class_code(class_name, db)
+            db.classrooms.insert_one({
+                "faculty_id": uid,
+                "class_name": class_name,
+                "class_code": class_code,
+                "created_at": now_str(),
+            })
             flash(f'Classroom "{class_name}" created. Share code: {class_code}', "success")
-            conn.close()
             return redirect(url_for("classrooms"))
 
         class_code = request.form.get("class_code", "").strip().upper()
         if not class_code:
             flash("Please enter a classroom code.", "warning")
-            conn.close()
             return redirect(url_for("classrooms"))
 
-        classroom = conn.execute(
-            "SELECT * FROM classrooms WHERE class_code = ?",
-            (class_code,),
-        ).fetchone()
-
+        classroom = db.classrooms.find_one({"class_code": class_code})
         if not classroom:
             flash("No classroom matches that code.", "danger")
-            conn.close()
             return redirect(url_for("classrooms"))
 
-        already_member = conn.execute(
-            "SELECT 1 FROM classroom_members WHERE classroom_id=? AND student_id=?",
-            (classroom["id"], uid),
-        ).fetchone()
+        already_member = db.classroom_members.find_one(
+            {"classroom_id": classroom["_id"], "student_id": uid},
+            {"_id": 1},
+        )
         if already_member:
             flash(f"You are already enrolled in {classroom['class_name']}.", "info")
-            conn.close()
             return redirect(url_for("classrooms"))
 
-        conn.execute(
-            "INSERT INTO classroom_members (classroom_id, student_id) VALUES (?, ?)",
-            (classroom["id"], uid),
-        )
-        conn.commit()
+        db.classroom_members.insert_one({
+            "classroom_id": classroom["_id"],
+            "student_id": uid,
+            "joined_at": now_str(),
+            "last_viewed_resources_at": None,
+        })
         flash(f"You joined {classroom['class_name']} successfully.", "success")
-        conn.close()
         return redirect(url_for("classrooms"))
 
     selected_classroom = None
@@ -100,229 +93,257 @@ def classrooms():
     faculty_contact = None
 
     if user_type == "faculty":
-        created_classrooms = conn.execute(
-            """SELECT c.id, c.class_name, c.class_code,
-                      COUNT(DISTINCT cm.student_id) AS student_count,
-                      COALESCE(SUM(CASE
-                          WHEN m.sender_id != c.faculty_id AND COALESCE(m.read_by_faculty, 0)=0 THEN 1
-                          ELSE 0
-                      END), 0) AS unread_count
-               FROM classrooms c
-               LEFT JOIN classroom_members cm ON cm.classroom_id = c.id
-               LEFT JOIN classroom_messages m ON m.classroom_id = c.id AND m.faculty_id = c.faculty_id
-               WHERE c.faculty_id=?
-               GROUP BY c.id
-               ORDER BY c.created_at DESC""",
-            (uid,),
-        ).fetchall()
+        raw_classes = list(db.classrooms.find({"faculty_id": uid}).sort("created_at", -1))
+        created_classrooms = []
+        for c in raw_classes:
+            c_dict = serialize_doc(c)
+            c_dict["student_count"] = db.classroom_members.count_documents({"classroom_id": c["_id"]})
+            c_dict["unread_count"] = db.classroom_messages.count_documents({
+                "classroom_id": c["_id"],
+                "faculty_id": uid,
+                "sender_id": {"$ne": uid},
+                "read_by_faculty": {"$in": [0, None, False]},
+            })
+            created_classrooms.append(c_dict)
         joined_classrooms = []
 
         requested_id = request.args.get("class_id", "").strip()
-        selected_id = None
-        if requested_id.isdigit():
-            selected_id = int(requested_id)
-        elif created_classrooms:
-            selected_id = created_classrooms[0]["id"]
+        selected_oid = to_object_id(requested_id)
+        if not selected_oid and raw_classes:
+            selected_oid = raw_classes[0]["_id"]
 
-        if selected_id:
-            selected_classroom = conn.execute(
-                "SELECT id, class_name, class_code FROM classrooms WHERE id=? AND faculty_id=?",
-                (selected_id, uid),
-            ).fetchone()
+        sel_doc = db.classrooms.find_one({"_id": selected_oid, "faculty_id": uid}) if selected_oid else None
+        if sel_doc:
+            selected_classroom = serialize_doc(sel_doc)
+            members = list(db.classroom_members.find({"classroom_id": sel_doc["_id"]}))
+            s_oids = [m["student_id"] for m in members if m.get("student_id")]
+            u_map = {
+                u["_id"]: u
+                for u in db.users.find({"_id": {"$in": s_oids}}, {"name": 1, "email": 1})
+            } if s_oids else {}
 
-        if selected_classroom:
-            enrolled_students = conn.execute(
-                """SELECT u.id, u.name, u.email, cm.joined_at,
-                          (SELECT COUNT(*)
-                           FROM classroom_messages m
-                           WHERE m.classroom_id = cm.classroom_id
-                             AND m.faculty_id = ?
-                             AND m.student_id = u.id
-                             AND m.sender_id = u.id
-                             AND COALESCE(m.read_by_faculty, 0)=0) AS unread_count
-                    FROM classroom_members cm
-                    JOIN users u ON u.id = cm.student_id
-                    WHERE cm.classroom_id=?
-                    ORDER BY u.name COLLATE NOCASE""",
-                (uid, selected_classroom["id"]),
-            ).fetchall()
+            for m in members:
+                u = u_map.get(m.get("student_id"))
+                if not u:
+                    continue
+                unread_cnt = db.classroom_messages.count_documents({
+                    "classroom_id": sel_doc["_id"],
+                    "faculty_id": uid,
+                    "student_id": u["_id"],
+                    "sender_id": u["_id"],
+                    "read_by_faculty": {"$in": [0, None, False]},
+                })
+                enrolled_students.append({
+                    "id": str(u["_id"]),
+                    "name": u.get("name", ""),
+                    "email": u.get("email", ""),
+                    "joined_at": m.get("joined_at", ""),
+                    "unread_count": unread_cnt,
+                })
+            enrolled_students.sort(key=lambda s: (s["name"] or "").lower())
 
             requested_student = request.args.get("student_id", "").strip()
-            if requested_student.isdigit() and any(s["id"] == int(requested_student) for s in enrolled_students):
-                selected_student_id = int(requested_student)
+            if requested_student and any(s["id"] == requested_student for s in enrolled_students):
+                selected_student_id = requested_student
             elif enrolled_students:
                 selected_student_id = enrolled_students[0]["id"]
 
-            raw_assignments = conn.execute(
-                """SELECT ca.id, ca.task_name, ca.subject, ca.deadline, ca.instructions, ca.status,
-                          ca.borrowed, ca.started, ca.created_at, u.name AS student_name, u.email AS student_email,
-                          ca.student_id,
-                          COALESCE(ca.attachment_path,'') AS attachment_path,
-                          COALESCE(ca.attachment_name,'') AS attachment_name,
-                          COALESCE(ca.attachment_mime,'') AS attachment_mime,
-                          sub.id AS submission_id,
-                          COALESCE(sub.submission_text, '') AS submission_text,
-                          COALESCE(sub.file_path, '') AS submission_file_path,
-                          COALESCE(sub.file_name, '') AS submission_file_name,
-                          COALESCE(sub.file_size, 0) AS submission_file_size,
-                          COALESCE(sub.file_mime, '') AS submission_file_mime,
-                          sub.submitted_at AS submission_time,
-                          COALESCE(sub.status, '') AS submission_status,
-                          COALESCE(sub.is_late, 0) AS submission_is_late,
-                          COALESCE(sub.grade, '') AS submission_grade,
-                          COALESCE(sub.feedback, '') AS submission_feedback
-                   FROM classroom_assignments ca
-                   JOIN users u ON u.id = ca.student_id
-                   LEFT JOIN classroom_submissions sub ON sub.assignment_id = ca.id AND sub.student_id = ca.student_id
-                   WHERE ca.classroom_id=? AND ca.faculty_id=?
-                   ORDER BY ca.created_at DESC""",
-                (selected_classroom["id"], uid),
-            ).fetchall()
-            classroom_assignments = [enrich_assignment_row(r) for r in raw_assignments]
-            assignment_reports = build_faculty_assignment_reports(conn, selected_classroom["id"], uid)
+            raw_assigns = list(
+                db.classroom_assignments.find({"classroom_id": sel_doc["_id"], "faculty_id": uid}).sort("created_at", -1)
+            )
+            a_ids = [a["_id"] for a in raw_assigns]
+            subs_map = {
+                (s["assignment_id"], s["student_id"]): s
+                for s in db.classroom_submissions.find({"assignment_id": {"$in": a_ids}})
+            } if a_ids else {}
+            for a in raw_assigns:
+                u = u_map.get(a.get("student_id")) or db.users.find_one({"_id": a.get("student_id")}, {"name": 1, "email": 1}) or {}
+                sub = subs_map.get((a["_id"], a.get("student_id")))
+                row = {
+                    "id": str(a["_id"]),
+                    "task_name": a.get("task_name", ""),
+                    "subject": a.get("subject", ""),
+                    "deadline": a.get("deadline", ""),
+                    "instructions": a.get("instructions", ""),
+                    "status": a.get("status", ""),
+                    "borrowed": a.get("borrowed", 0),
+                    "started": a.get("started", 0),
+                    "created_at": a.get("created_at", ""),
+                    "student_name": u.get("name", ""),
+                    "student_email": u.get("email", ""),
+                    "student_id": str(a.get("student_id", "")),
+                    "attachment_path": a.get("attachment_path") or "",
+                    "attachment_name": a.get("attachment_name") or "",
+                    "attachment_mime": a.get("attachment_mime") or "",
+                    "submission_id": str(sub["_id"]) if sub else None,
+                    "submission_text": (sub.get("submission_text") or "") if sub else "",
+                    "submission_file_path": (sub.get("file_path") or "") if sub else "",
+                    "submission_file_name": (sub.get("file_name") or "") if sub else "",
+                    "submission_file_size": (sub.get("file_size") or 0) if sub else 0,
+                    "submission_file_mime": (sub.get("file_mime") or "") if sub else "",
+                    "submission_time": sub.get("submitted_at") if sub else None,
+                    "submission_status": (sub.get("status") or "") if sub else "",
+                    "submission_is_late": int(sub.get("is_late") or 0) if sub else 0,
+                    "submission_grade": (sub.get("grade") or "") if sub else "",
+                    "submission_feedback": (sub.get("feedback") or "") if sub else "",
+                }
+                classroom_assignments.append(enrich_assignment_row(row))
 
-            classroom_resources = conn.execute(
-                """SELECT r.id, r.classroom_id, r.uploader_id, r.title, r.description,
-                          r.resource_type, r.file_path, r.file_name, r.file_size, r.file_mime,
-                          r.external_url, r.created_at, u.name AS uploader_name
-                   FROM classroom_resources r
-                   JOIN users u ON u.id = r.uploader_id
-                   WHERE r.classroom_id=?
-                   ORDER BY r.created_at DESC""",
-                (selected_classroom["id"],),
-            ).fetchall()
+            assignment_reports = build_faculty_assignment_reports(db, sel_doc["_id"], uid)
 
-            unread_resources = get_unread_classroom_resources(conn, selected_classroom["id"], uid)
+            res_docs = list(db.classroom_resources.find({"classroom_id": sel_doc["_id"]}).sort("created_at", -1))
+            up_ids = list({r["uploader_id"] for r in res_docs if r.get("uploader_id")})
+            up_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": up_ids}}, {"name": 1})} if up_ids else {}
+            for r in res_docs:
+                rd = serialize_doc(r)
+                rd["uploader_name"] = up_map.get(r.get("uploader_id"), "")
+                classroom_resources.append(rd)
+
+            unread_resources = get_unread_classroom_resources(db, sel_doc["_id"], uid)
             unread_resources_count = len(unread_resources)
             unread_resource_ids = {r["id"] for r in unread_resources}
 
-            if selected_student_id:
-                conn.execute(
-                    """UPDATE classroom_messages
-                       SET read_by_faculty=1
-                       WHERE classroom_id=? AND faculty_id=? AND student_id=? AND sender_id!=?""",
-                    (selected_classroom["id"], uid, selected_student_id, uid),
+            sel_stu_oid = to_object_id(selected_student_id)
+            if sel_stu_oid:
+                db.classroom_messages.update_many(
+                    {
+                        "classroom_id": sel_doc["_id"],
+                        "faculty_id": uid,
+                        "student_id": sel_stu_oid,
+                        "sender_id": {"$ne": uid},
+                    },
+                    {"$set": {"read_by_faculty": 1}},
                 )
-                conn.commit()
-                classroom_messages = conn.execute(
-                    """SELECT m.id, m.sender_id, m.message, m.created_at, u.name AS sender_name,
-                                 COALESCE(m.is_announcement, 0) AS is_announcement,
-                                 COALESCE(m.attachment_path,'') AS attachment_path,
-                                 COALESCE(m.attachment_name,'') AS attachment_name,
-                                 COALESCE(m.attachment_mime,'') AS attachment_mime
-                       FROM classroom_messages m
-                       JOIN users u ON u.id = m.sender_id
-                       WHERE m.classroom_id=? AND m.faculty_id=? AND m.student_id=?
-                       ORDER BY m.created_at ASC""",
-                    (selected_classroom["id"], uid, selected_student_id),
-                ).fetchall()
+                msgs_raw = list(
+                    db.classroom_messages.find({
+                        "classroom_id": sel_doc["_id"],
+                        "faculty_id": uid,
+                        "student_id": sel_stu_oid,
+                    }).sort("created_at", 1)
+                )
+                m_sids = list({m["sender_id"] for m in msgs_raw if m.get("sender_id")})
+                m_umap = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": m_sids}}, {"name": 1})} if m_sids else {}
+                for m in msgs_raw:
+                    md = serialize_doc(m)
+                    md["sender_name"] = m_umap.get(m.get("sender_id"), "")
+                    md["is_announcement"] = int(m.get("is_announcement") or 0)
+                    md["attachment_path"] = m.get("attachment_path") or ""
+                    md["attachment_name"] = m.get("attachment_name") or ""
+                    md["attachment_mime"] = m.get("attachment_mime") or ""
+                    classroom_messages.append(md)
     else:
         created_classrooms = []
-        joined_classrooms = conn.execute(
-            """SELECT c.id, c.class_name, c.class_code, c.faculty_id, u.name AS faculty_name,
-                      (SELECT COUNT(*)
-                       FROM classroom_messages m
-                       WHERE m.classroom_id = c.id
-                         AND m.student_id = ?
-                         AND m.sender_id = c.faculty_id
-                         AND COALESCE(m.read_by_student, 0)=0) AS unread_count
-               FROM classrooms c
-               JOIN classroom_members cm ON cm.classroom_id = c.id
-               JOIN users u ON u.id = c.faculty_id
-               WHERE cm.student_id=?
-               ORDER BY c.created_at DESC""",
-            (uid, uid),
-        ).fetchall()
+        my_cids = [m["classroom_id"] for m in db.classroom_members.find({"student_id": uid}, {"classroom_id": 1})]
+        raw_joined = list(db.classrooms.find({"_id": {"$in": my_cids}}).sort("created_at", -1)) if my_cids else []
+        f_ids = list({c["faculty_id"] for c in raw_joined if c.get("faculty_id")})
+        f_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": f_ids}}, {"name": 1})} if f_ids else {}
+
+        joined_classrooms = []
+        for c in raw_joined:
+            cd = serialize_doc(c)
+            cd["faculty_name"] = f_map.get(c.get("faculty_id"), "")
+            cd["unread_count"] = db.classroom_messages.count_documents({
+                "classroom_id": c["_id"],
+                "student_id": uid,
+                "sender_id": c.get("faculty_id"),
+                "read_by_student": {"$in": [0, None, False]},
+            })
+            joined_classrooms.append(cd)
 
         requested_id = request.args.get("class_id", "").strip()
-        selected_id = None
-        if requested_id.isdigit():
-            selected_id = int(requested_id)
-        elif joined_classrooms:
-            selected_id = joined_classrooms[0]["id"]
+        selected_oid = to_object_id(requested_id)
+        if not selected_oid and raw_joined:
+            selected_oid = raw_joined[0]["_id"]
 
-        if selected_id:
-            selected_classroom = conn.execute(
-                """SELECT c.id, c.class_name, c.class_code, c.faculty_id, u.name AS faculty_name
-                   FROM classrooms c
-                   JOIN users u ON u.id = c.faculty_id
-                   JOIN classroom_members cm ON cm.classroom_id = c.id AND cm.student_id=?
-                   WHERE c.id=?""",
-                (uid, selected_id),
-            ).fetchone()
+        sel_doc = None
+        if selected_oid and selected_oid in {c["_id"] for c in raw_joined}:
+            sel_doc = db.classrooms.find_one({"_id": selected_oid})
 
-        if selected_classroom:
+        if sel_doc:
+            selected_classroom = serialize_doc(sel_doc)
+            selected_classroom["faculty_name"] = f_map.get(sel_doc.get("faculty_id"), "")
             faculty_contact = {
-                "id": selected_classroom["faculty_id"],
+                "id": str(sel_doc["faculty_id"]),
                 "name": selected_classroom["faculty_name"],
             }
 
-            conn.execute(
-                """UPDATE classroom_messages
-                   SET read_by_student=1
-                   WHERE classroom_id=? AND faculty_id=? AND student_id=? AND sender_id!=?""",
-                (selected_classroom["id"], selected_classroom["faculty_id"], uid, uid),
+            db.classroom_messages.update_many(
+                {
+                    "classroom_id": sel_doc["_id"],
+                    "faculty_id": sel_doc["faculty_id"],
+                    "student_id": uid,
+                    "sender_id": {"$ne": uid},
+                },
+                {"$set": {"read_by_student": 1}},
             )
-            conn.commit()
 
-            raw_assignments = conn.execute(
-                """SELECT ca.id, ca.task_name, ca.subject, ca.deadline, ca.instructions, ca.status,
-                          ca.borrowed, ca.started, ca.created_at,
-                          COALESCE(ca.attachment_path,'') AS attachment_path,
-                          COALESCE(ca.attachment_name,'') AS attachment_name,
-                          COALESCE(ca.attachment_mime,'') AS attachment_mime,
-                          sub.id AS submission_id,
-                          COALESCE(sub.submission_text, '') AS submission_text,
-                          COALESCE(sub.file_path, '') AS submission_file_path,
-                          COALESCE(sub.file_name, '') AS submission_file_name,
-                          COALESCE(sub.file_size, 0) AS submission_file_size,
-                          COALESCE(sub.file_mime, '') AS submission_file_mime,
-                          sub.submitted_at AS submission_time,
-                          COALESCE(sub.status, '') AS submission_status,
-                          COALESCE(sub.is_late, 0) AS submission_is_late,
-                          COALESCE(sub.grade, '') AS submission_grade,
-                          COALESCE(sub.feedback, '') AS submission_feedback
-                   FROM classroom_assignments ca
-                   LEFT JOIN classroom_submissions sub ON sub.assignment_id = ca.id AND sub.student_id = ?
-                   WHERE ca.classroom_id=? AND ca.student_id=?
-                   ORDER BY ca.created_at DESC""",
-                (uid, selected_classroom["id"], uid),
-            ).fetchall()
-            classroom_assignments = [enrich_assignment_row(r) for r in raw_assignments]
+            raw_assigns = list(
+                db.classroom_assignments.find({"classroom_id": sel_doc["_id"], "student_id": uid}).sort("created_at", -1)
+            )
+            a_ids = [a["_id"] for a in raw_assigns]
+            subs_map = {
+                s["assignment_id"]: s
+                for s in db.classroom_submissions.find({"assignment_id": {"$in": a_ids}, "student_id": uid})
+            } if a_ids else {}
+            for a in raw_assigns:
+                sub = subs_map.get(a["_id"])
+                row = {
+                    "id": str(a["_id"]),
+                    "task_name": a.get("task_name", ""),
+                    "subject": a.get("subject", ""),
+                    "deadline": a.get("deadline", ""),
+                    "instructions": a.get("instructions", ""),
+                    "status": a.get("status", ""),
+                    "borrowed": a.get("borrowed", 0),
+                    "started": a.get("started", 0),
+                    "created_at": a.get("created_at", ""),
+                    "attachment_path": a.get("attachment_path") or "",
+                    "attachment_name": a.get("attachment_name") or "",
+                    "attachment_mime": a.get("attachment_mime") or "",
+                    "submission_id": str(sub["_id"]) if sub else None,
+                    "submission_text": (sub.get("submission_text") or "") if sub else "",
+                    "submission_file_path": (sub.get("file_path") or "") if sub else "",
+                    "submission_file_name": (sub.get("file_name") or "") if sub else "",
+                    "submission_file_size": (sub.get("file_size") or 0) if sub else 0,
+                    "submission_file_mime": (sub.get("file_mime") or "") if sub else "",
+                    "submission_time": sub.get("submitted_at") if sub else None,
+                    "submission_status": (sub.get("status") or "") if sub else "",
+                    "submission_is_late": int(sub.get("is_late") or 0) if sub else 0,
+                    "submission_grade": (sub.get("grade") or "") if sub else "",
+                    "submission_feedback": (sub.get("feedback") or "") if sub else "",
+                }
+                classroom_assignments.append(enrich_assignment_row(row))
 
-            classroom_resources = conn.execute(
-                """SELECT r.id, r.classroom_id, r.uploader_id, r.title, r.description,
-                          r.resource_type, r.file_path, r.file_name, r.file_size, r.file_mime,
-                          r.external_url, r.created_at, u.name AS uploader_name
-                   FROM classroom_resources r
-                   JOIN users u ON u.id = r.uploader_id
-                   WHERE r.classroom_id=?
-                   ORDER BY r.created_at DESC""",
-                (selected_classroom["id"],),
-            ).fetchall()
+            res_docs = list(db.classroom_resources.find({"classroom_id": sel_doc["_id"]}).sort("created_at", -1))
+            up_ids = list({r["uploader_id"] for r in res_docs if r.get("uploader_id")})
+            up_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": up_ids}}, {"name": 1})} if up_ids else {}
+            for r in res_docs:
+                rd = serialize_doc(r)
+                rd["uploader_name"] = up_map.get(r.get("uploader_id"), "")
+                classroom_resources.append(rd)
 
-            unread_resources = get_unread_classroom_resources(conn, selected_classroom["id"], uid)
+            unread_resources = get_unread_classroom_resources(db, sel_doc["_id"], uid)
             unread_resources_count = len(unread_resources)
             unread_resource_ids = {r["id"] for r in unread_resources}
 
-            unread_resources = get_unread_classroom_resources(conn, selected_classroom["id"], uid)
-            unread_resources_count = len(unread_resources)
-            unread_resource_ids = {r["id"] for r in unread_resources}
+            msgs_raw = list(
+                db.classroom_messages.find({
+                    "classroom_id": sel_doc["_id"],
+                    "faculty_id": sel_doc["faculty_id"],
+                    "student_id": uid,
+                }).sort("created_at", 1)
+            )
+            m_sids = list({m["sender_id"] for m in msgs_raw if m.get("sender_id")})
+            m_umap = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": m_sids}}, {"name": 1})} if m_sids else {}
+            for m in msgs_raw:
+                md = serialize_doc(m)
+                md["sender_name"] = m_umap.get(m.get("sender_id"), "")
+                md["is_announcement"] = int(m.get("is_announcement") or 0)
+                md["attachment_path"] = m.get("attachment_path") or ""
+                md["attachment_name"] = m.get("attachment_name") or ""
+                md["attachment_mime"] = m.get("attachment_mime") or ""
+                classroom_messages.append(md)
 
-            classroom_messages = conn.execute(
-                """SELECT m.id, m.sender_id, m.message, m.created_at, u.name AS sender_name,
-                             COALESCE(m.is_announcement, 0) AS is_announcement,
-                             COALESCE(m.attachment_path,'') AS attachment_path,
-                             COALESCE(m.attachment_name,'') AS attachment_name,
-                             COALESCE(m.attachment_mime,'') AS attachment_mime
-                   FROM classroom_messages m
-                   JOIN users u ON u.id = m.sender_id
-                   WHERE m.classroom_id=? AND m.faculty_id=? AND m.student_id=?
-                   ORDER BY m.created_at ASC""",
-                (selected_classroom["id"], selected_classroom["faculty_id"], uid),
-            ).fetchall()
-
-    conn.close()
     return render_template(
         "classrooms.html",
         user_type=user_type,
@@ -349,57 +370,46 @@ def enroll_student_by_faculty():
         flash("Only faculty can enroll students.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     classroom_id_raw = request.form.get("classroom_id", "").strip()
     student_email = request.form.get("student_email", "").strip().lower()
+    c_oid = to_object_id(classroom_id_raw)
 
-    if not classroom_id_raw.isdigit() or not student_email:
+    if not c_oid or not student_email:
         flash("Please choose a classroom and enter a student email.", "warning")
         return redirect(url_for("classrooms"))
 
-    classroom_id = int(classroom_id_raw)
-    conn = get_db()
-
-    classroom = conn.execute(
-        "SELECT id, class_name FROM classrooms WHERE id=? AND faculty_id=?",
-        (classroom_id, uid),
-    ).fetchone()
+    db = get_db()
+    classroom = db.classrooms.find_one({"_id": c_oid, "faculty_id": uid}, {"class_name": 1})
     if not classroom:
-        conn.close()
         flash("Classroom not found.", "danger")
         return redirect(url_for("classrooms"))
 
-    student = conn.execute(
-        "SELECT id, name, user_type FROM users WHERE lower(email)=?",
-        (student_email,),
-    ).fetchone()
-    if not student:
-        conn.close()
-        flash("No user found with that email.", "danger")
-        return redirect(url_for("classrooms", class_id=classroom_id))
-
-    if student["user_type"] != "student":
-        conn.close()
-        flash("Only student accounts can be enrolled.", "warning")
-        return redirect(url_for("classrooms", class_id=classroom_id))
-
-    existing = conn.execute(
-        "SELECT 1 FROM classroom_members WHERE classroom_id=? AND student_id=?",
-        (classroom_id, student["id"]),
-    ).fetchone()
-    if existing:
-        conn.close()
-        flash(f"{student['name']} is already enrolled.", "info")
-        return redirect(url_for("classrooms", class_id=classroom_id))
-
-    conn.execute(
-        "INSERT INTO classroom_members (classroom_id, student_id) VALUES (?, ?)",
-        (classroom_id, student["id"]),
+    student = db.users.find_one(
+        {"email": {"$regex": f"^{re.escape(student_email)}$", "$options": "i"}},
+        {"name": 1, "user_type": 1},
     )
-    conn.commit()
-    conn.close()
+    if not student:
+        flash("No user found with that email.", "danger")
+        return redirect(url_for("classrooms", class_id=str(c_oid)))
+
+    if student.get("user_type") != "student":
+        flash("Only student accounts can be enrolled.", "warning")
+        return redirect(url_for("classrooms", class_id=str(c_oid)))
+
+    existing = db.classroom_members.find_one({"classroom_id": c_oid, "student_id": student["_id"]}, {"_id": 1})
+    if existing:
+        flash(f"{student['name']} is already enrolled.", "info")
+        return redirect(url_for("classrooms", class_id=str(c_oid)))
+
+    db.classroom_members.insert_one({
+        "classroom_id": c_oid,
+        "student_id": student["_id"],
+        "joined_at": now_str(),
+        "last_viewed_resources_at": None,
+    })
     flash(f"{student['name']} enrolled successfully.", "success")
-    return redirect(url_for("classrooms", class_id=classroom_id, student_id=student["id"]))
+    return redirect(url_for("classrooms", class_id=str(c_oid), student_id=str(student["_id"])))
 
 
 @router.route("/classrooms/assign-task", methods=["POST"])
@@ -409,7 +419,7 @@ def classroom_assign_task():
         flash("Only faculty can assign classroom tasks.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     classroom_id_raw = request.form.get("classroom_id", "").strip()
     target_student_raw = request.form.get("target_student_id", "all").strip()
     task_name = request.form.get("task_name", "").strip()
@@ -431,7 +441,8 @@ def classroom_assign_task():
         attachment_name = attachment.filename
         attachment_mime = attachment.mimetype or ""
 
-    if not classroom_id_raw.isdigit() or not all([task_name, deadline]):
+    c_oid = to_object_id(classroom_id_raw)
+    if not c_oid or not all([task_name, deadline]):
         flash("Please complete task name, deadline, and classroom.", "warning")
         return redirect(url_for("classrooms"))
 
@@ -445,85 +456,78 @@ def classroom_assign_task():
         flash("Deadline cannot be in the past.", "warning")
         return redirect(url_for("classrooms"))
 
-    classroom_id = int(classroom_id_raw)
-    conn = get_db()
-    classroom = conn.execute(
-        "SELECT id, class_name FROM classrooms WHERE id=? AND faculty_id=?",
-        (classroom_id, uid),
-    ).fetchone()
+    db = get_db()
+    classroom = db.classrooms.find_one({"_id": c_oid, "faculty_id": uid}, {"class_name": 1})
     if not classroom:
-        conn.close()
         flash("Classroom not found.", "danger")
         return redirect(url_for("classrooms"))
 
-    member_rows = conn.execute(
-        "SELECT student_id FROM classroom_members WHERE classroom_id=?",
-        (classroom_id,),
-    ).fetchall()
-    member_ids = [row["student_id"] for row in member_rows]
-
+    member_ids = [
+        row["student_id"]
+        for row in db.classroom_members.find({"classroom_id": c_oid}, {"student_id": 1})
+        if row.get("student_id")
+    ]
     if not member_ids:
-        conn.close()
         flash("No enrolled students found in this classroom.", "warning")
-        return redirect(url_for("classrooms", class_id=classroom_id))
+        return redirect(url_for("classrooms", class_id=str(c_oid)))
 
     if target_student_raw == "all":
         targets = member_ids
-    elif target_student_raw.isdigit() and int(target_student_raw) in member_ids:
-        targets = [int(target_student_raw)]
     else:
-        conn.close()
-        flash("Invalid student selected for assignment.", "danger")
-        return redirect(url_for("classrooms", class_id=classroom_id))
+        t_oid = to_object_id(target_student_raw)
+        if t_oid and t_oid in member_ids:
+            targets = [t_oid]
+        else:
+            flash("Invalid student selected for assignment.", "danger")
+            return redirect(url_for("classrooms", class_id=str(c_oid)))
 
-    conn.executemany(
-        """INSERT INTO classroom_assignments
-           (classroom_id, faculty_id, student_id, task_name, subject, deadline, instructions, status,
-            attachment_path, attachment_name, attachment_mime)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'Assigned', ?, ?, ?)""",
-        [
-            (
-                classroom_id,
-                uid,
-                sid,
-                task_name,
-                subject,
-                deadline,
-                instructions,
-                attachment_path,
-                attachment_name,
-                attachment_mime,
-            )
-            for sid in targets
-        ],
-    )
-    conn.commit()
-    conn.close()
+    ts = now_str()
+    docs = [
+        {
+            "classroom_id": c_oid,
+            "faculty_id": uid,
+            "student_id": sid,
+            "task_name": task_name,
+            "subject": subject,
+            "deadline": deadline,
+            "instructions": instructions,
+            "status": "Assigned",
+            "borrowed": 0,
+            "started": 0,
+            "borrowed_task_id": None,
+            "attachment_path": attachment_path,
+            "attachment_name": attachment_name,
+            "attachment_mime": attachment_mime,
+            "created_at": ts,
+        }
+        for sid in targets
+    ]
+    db.classroom_assignments.insert_many(docs)
 
     if len(targets) == 1:
         flash("Task assigned to selected student.", "success")
-        return redirect(url_for("classrooms", class_id=classroom_id, student_id=targets[0]))
+        return redirect(url_for("classrooms", class_id=str(c_oid), student_id=str(targets[0])))
 
     flash(f"Task assigned to {len(targets)} students.", "success")
-    return redirect(url_for("classrooms", class_id=classroom_id))
+    return redirect(url_for("classrooms", class_id=str(c_oid)))
 
 
 @router.route("/classrooms/chat/send", methods=["POST"])
 @login_required
 def classroom_send_message():
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     user_type = session.get("user_type", "student")
     classroom_id_raw = request.form.get("classroom_id", "").strip()
     message = request.form.get("message", "").strip()
     recipient_raw = request.form.get("recipient_student_id", "").strip()
     attachment = request.files.get("attachment")
 
-    if not classroom_id_raw.isdigit() or (not message and not (attachment and attachment.filename)):
+    c_oid = to_object_id(classroom_id_raw)
+    if not c_oid or (not message and not (attachment and attachment.filename)):
         flash("Please choose a classroom and enter a message or attachment.", "warning")
         return redirect(url_for("classrooms"))
 
-    classroom_id = int(classroom_id_raw)
-    conn = get_db()
+    db = get_db()
 
     attachment_path = ""
     attachment_name = ""
@@ -539,166 +543,127 @@ def classroom_send_message():
         attachment_name = attachment.filename
         attachment_mime = attachment.mimetype or ""
 
+    ts = now_str()
     if user_type == "faculty":
-        classroom = conn.execute(
-            "SELECT id, faculty_id FROM classrooms WHERE id=? AND faculty_id=?",
-            (classroom_id, uid),
-        ).fetchone()
+        classroom = db.classrooms.find_one({"_id": c_oid, "faculty_id": uid}, {"faculty_id": 1})
         if not classroom:
-            conn.close()
             flash("Classroom not found.", "danger")
             return redirect(url_for("classrooms"))
 
         if recipient_raw == "all":
-            member_rows = conn.execute(
-                "SELECT student_id FROM classroom_members WHERE classroom_id=?",
-                (classroom_id,),
-            ).fetchall()
-            targets = [r["student_id"] for r in member_rows]
+            targets = [
+                r["student_id"]
+                for r in db.classroom_members.find({"classroom_id": c_oid}, {"student_id": 1})
+                if r.get("student_id")
+            ]
             if not targets:
-                conn.close()
                 flash("No enrolled students to send message.", "warning")
-                return redirect(url_for("classrooms", class_id=classroom_id))
-        elif recipient_raw.isdigit():
-            target_sid = int(recipient_raw)
-            member = conn.execute(
-                "SELECT 1 FROM classroom_members WHERE classroom_id=? AND student_id=?",
-                (classroom_id, target_sid),
-            ).fetchone()
-            if not member:
-                conn.close()
-                flash("Student is not part of this classroom.", "danger")
-                return redirect(url_for("classrooms", class_id=classroom_id))
-            targets = [target_sid]
+                return redirect(url_for("classrooms", class_id=str(c_oid)))
         else:
-            conn.close()
-            flash("Select a student or choose 'All' to broadcast.", "warning")
-            return redirect(url_for("classrooms", class_id=classroom_id))
+            target_oid = to_object_id(recipient_raw)
+            if not target_oid:
+                flash("Select a student or choose 'All' to broadcast.", "warning")
+                return redirect(url_for("classrooms", class_id=str(c_oid)))
+            member = db.classroom_members.find_one({"classroom_id": c_oid, "student_id": target_oid}, {"_id": 1})
+            if not member:
+                flash("Student is not part of this classroom.", "danger")
+                return redirect(url_for("classrooms", class_id=str(c_oid)))
+            targets = [target_oid]
 
-        faculty_id = uid
         is_ann = 1 if recipient_raw == "all" else 0
-
-        for sid in targets:
-            conn.execute(
-                """INSERT INTO classroom_messages
-                   (classroom_id, faculty_id, student_id, sender_id, message, read_by_faculty, read_by_student,
-                    attachment_path, attachment_name, attachment_mime, is_announcement)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    classroom_id,
-                    faculty_id,
-                    sid,
-                    uid,
-                    message,
-                    1,
-                    0,
-                    attachment_path,
-                    attachment_name,
-                    attachment_mime,
-                    is_ann,
-                ),
-            )
+        db.classroom_messages.insert_many([
+            {
+                "classroom_id": c_oid,
+                "faculty_id": uid,
+                "student_id": sid,
+                "sender_id": uid,
+                "message": message,
+                "is_announcement": is_ann,
+                "read_by_faculty": 1,
+                "read_by_student": 0,
+                "attachment_path": attachment_path,
+                "attachment_name": attachment_name,
+                "attachment_mime": attachment_mime,
+                "created_at": ts,
+            }
+            for sid in targets
+        ])
     else:
-        classroom = conn.execute(
-            """SELECT c.id, c.faculty_id
-               FROM classrooms c
-               JOIN classroom_members cm ON cm.classroom_id = c.id
-               WHERE c.id=? AND cm.student_id=?""",
-            (classroom_id, uid),
-        ).fetchone()
-        if not classroom:
-            conn.close()
+        classroom = db.classrooms.find_one({"_id": c_oid}, {"faculty_id": 1})
+        is_member = db.classroom_members.find_one({"classroom_id": c_oid, "student_id": uid}, {"_id": 1})
+        if not classroom or not is_member:
             flash("Classroom not found.", "danger")
             return redirect(url_for("classrooms"))
 
-        faculty_id = classroom["faculty_id"]
-        conn.execute(
-            """INSERT INTO classroom_messages
-               (classroom_id, faculty_id, student_id, sender_id, message, read_by_faculty, read_by_student,
-                attachment_path, attachment_name, attachment_mime, is_announcement)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)""",
-            (
-                classroom_id,
-                faculty_id,
-                uid,
-                uid,
-                message,
-                0,
-                1,
-                attachment_path,
-                attachment_name,
-                attachment_mime,
-            ),
-        )
-
-    conn.commit()
-    conn.close()
+        db.classroom_messages.insert_one({
+            "classroom_id": c_oid,
+            "faculty_id": classroom["faculty_id"],
+            "student_id": uid,
+            "sender_id": uid,
+            "message": message,
+            "is_announcement": 0,
+            "read_by_faculty": 0,
+            "read_by_student": 1,
+            "attachment_path": attachment_path,
+            "attachment_name": attachment_name,
+            "attachment_mime": attachment_mime,
+            "created_at": ts,
+        })
 
     if user_type == "faculty":
         if recipient_raw == "all":
             flash("Announcement published to all enrolled students.", "success")
-            return redirect(url_for("classrooms", class_id=classroom_id, tab="tab-comms"))
-        if recipient_raw.isdigit():
-            return redirect(url_for("classrooms", class_id=classroom_id, student_id=int(recipient_raw)))
-        return redirect(url_for("classrooms", class_id=classroom_id))
+            return redirect(url_for("classrooms", class_id=str(c_oid), tab="tab-comms"))
+        if to_object_id(recipient_raw):
+            return redirect(url_for("classrooms", class_id=str(c_oid), student_id=recipient_raw))
+        return redirect(url_for("classrooms", class_id=str(c_oid)))
 
-    return redirect(url_for("classrooms", class_id=classroom_id))
+    return redirect(url_for("classrooms", class_id=str(c_oid)))
 
 
-@router.route("/classrooms/assignments/<int:assignment_id>/borrow", methods=["POST"])
+@router.route("/classrooms/assignments/<assignment_id>/borrow", methods=["POST"])
 @login_required
 def borrow_classroom_assignment(assignment_id):
     if session.get("user_type") != "student":
         flash("Only students can borrow assignments.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
-    conn = get_db()
-    assignment = conn.execute(
-        """SELECT ca.id, ca.classroom_id, ca.student_id, ca.task_name, ca.subject, ca.deadline,
-                  ca.borrowed, ca.borrowed_task_id,
-                  COALESCE(ca.attachment_path,'') AS attachment_path,
-                  COALESCE(ca.attachment_name,'') AS attachment_name,
-                  COALESCE(ca.attachment_mime,'') AS attachment_mime
-           FROM classroom_assignments ca
-           JOIN classroom_members cm ON cm.classroom_id = ca.classroom_id AND cm.student_id = ?
-           WHERE ca.id=? AND ca.student_id=?""",
-        (uid, assignment_id, uid),
-    ).fetchone()
+    uid = to_object_id(session["user_id"])
+    a_oid = to_object_id(assignment_id)
+    db = get_db()
+    assignment = db.classroom_assignments.find_one({"_id": a_oid, "student_id": uid}) if a_oid else None
+    is_member = (
+        db.classroom_members.find_one({"classroom_id": assignment["classroom_id"], "student_id": uid}, {"_id": 1})
+        if assignment else None
+    )
 
-    if not assignment:
-        conn.close()
+    if not assignment or not is_member:
         flash("Assignment not found.", "danger")
         return redirect(url_for("classrooms"))
 
-    if int(assignment["borrowed"] or 0) == 1 and assignment["borrowed_task_id"]:
-        conn.close()
+    if int(assignment.get("borrowed") or 0) == 1 and assignment.get("borrowed_task_id"):
         flash("Assignment already borrowed into your tasks.", "info")
-        return redirect(url_for("classrooms", class_id=assignment["classroom_id"]))
+        return redirect(url_for("classrooms", class_id=str(assignment["classroom_id"])))
 
-    cursor = conn.execute(
-        "INSERT INTO tasks (user_id, task_name, subject, deadline, status, attachment_path, attachment_name, attachment_mime) VALUES (?,?,?,?,?,?,?,?)",
-        (
-            uid,
-            assignment["task_name"],
-            assignment["subject"],
-            assignment["deadline"],
-            "Pending",
-            (assignment["attachment_path"] or "") if "attachment_path" in assignment.keys() else "",
-            (assignment["attachment_name"] or "") if "attachment_name" in assignment.keys() else "",
-            (assignment["attachment_mime"] or "") if "attachment_mime" in assignment.keys() else "",
-        ),
+    inserted = db.tasks.insert_one({
+        "user_id": uid,
+        "task_name": assignment["task_name"],
+        "subject": assignment["subject"],
+        "deadline": assignment["deadline"],
+        "status": "Pending",
+        "attachment_path": assignment.get("attachment_path") or "",
+        "attachment_name": assignment.get("attachment_name") or "",
+        "attachment_mime": assignment.get("attachment_mime") or "",
+        "completed_at": "",
+        "created_at": now_str(),
+    })
+    db.classroom_assignments.update_one(
+        {"_id": a_oid},
+        {"$set": {"borrowed": 1, "borrowed_task_id": inserted.inserted_id}},
     )
-    task_id = cursor.lastrowid
-    conn.execute(
-        "UPDATE classroom_assignments SET borrowed=1, borrowed_task_id=? WHERE id=?",
-        (task_id, assignment_id),
-    )
-    conn.commit()
-    conn.close()
 
     flash("Assignment borrowed to your task list.", "success")
-    return redirect(url_for("classrooms", class_id=assignment["classroom_id"]))
+    return redirect(url_for("classrooms", class_id=str(assignment["classroom_id"])))
 
 
 @router.route("/documents/preview")
@@ -739,94 +704,77 @@ def classroom_attachment_download(filepath):
     return send_from_directory(directory, filename, as_attachment=True)
 
 
-@router.route("/classrooms/<int:class_id>/delete", methods=["POST"])
+@router.route("/classrooms/<class_id>/delete", methods=["POST"])
 @login_required
 def delete_classroom(class_id):
     if session.get("user_type") != "faculty":
         flash("Only faculty can delete classrooms.", "danger")
         return redirect(url_for("classrooms"))
-    uid = session["user_id"]
-    conn = get_db()
-    classroom = conn.execute("SELECT id, class_name FROM classrooms WHERE id=? AND faculty_id=?", (class_id, uid)).fetchone()
+    uid = to_object_id(session["user_id"])
+    c_oid = to_object_id(class_id)
+    db = get_db()
+    classroom = db.classrooms.find_one({"_id": c_oid, "faculty_id": uid}, {"class_name": 1}) if c_oid else None
     if not classroom:
-        conn.close()
         flash("Classroom not found or not owned by you.", "danger")
         return redirect(url_for("classrooms"))
 
     confirm_name = (request.form.get("confirm_name") or "").strip()
-    expected_name = (classroom["class_name"] or "").strip()
+    expected_name = (classroom.get("class_name") or "").strip()
     if not confirm_name or confirm_name != expected_name:
-        conn.close()
         flash("Classroom name confirmation did not match. Deletion cancelled.", "warning")
-        return redirect(url_for("classrooms", class_id=class_id))
+        return redirect(url_for("classrooms", class_id=str(c_oid)))
 
     from classroom_app.services.settings_service import delete_classroom_cascade
 
-    delete_classroom_cascade(conn, class_id, uid, resolve_upload_folder())
-    conn.close()
+    delete_classroom_cascade(db, c_oid, uid, resolve_upload_folder())
     flash("Classroom and its data deleted.", "info")
     return redirect(url_for("classrooms"))
 
 
-@router.route("/classrooms/<int:class_id>/students/<int:student_id>/remove", methods=["POST"])
+@router.route("/classrooms/<class_id>/students/<student_id>/remove", methods=["POST"])
 @login_required
 def remove_student_from_classroom(class_id, student_id):
     if session.get("user_type") != "faculty":
         flash("Only faculty members have permission to remove students from classrooms.", "danger")
         return redirect(url_for("classrooms", class_id=class_id))
 
-    uid = session["user_id"]
-    conn = get_db()
+    uid = to_object_id(session["user_id"])
+    c_oid = to_object_id(class_id)
+    s_oid = to_object_id(student_id)
+    db = get_db()
 
-    classroom = conn.execute(
-        "SELECT id, class_name FROM classrooms WHERE id=? AND faculty_id=?",
-        (class_id, uid),
-    ).fetchone()
-
+    classroom = db.classrooms.find_one({"_id": c_oid, "faculty_id": uid}, {"class_name": 1}) if c_oid else None
     if not classroom:
-        conn.close()
         flash("Classroom not found or you do not have permission to manage this classroom.", "danger")
         return redirect(url_for("classrooms"))
 
-    student = conn.execute(
-        """SELECT u.id, u.name, u.email
-           FROM users u
-           JOIN classroom_members cm ON cm.student_id = u.id
-           WHERE cm.classroom_id=? AND u.id=?""",
-        (class_id, student_id),
-    ).fetchone()
-
+    member = db.classroom_members.find_one({"classroom_id": c_oid, "student_id": s_oid}) if s_oid else None
+    student = db.users.find_one({"_id": s_oid}, {"name": 1, "email": 1}) if member else None
     if not student:
-        conn.close()
         flash("The selected student is not enrolled in this classroom.", "warning")
-        return redirect(request.referrer or url_for("classrooms", class_id=class_id))
+        return redirect(request.referrer or url_for("classrooms", class_id=str(c_oid)))
 
-    conn.execute("DELETE FROM classroom_members WHERE classroom_id=? AND student_id=?", (class_id, student_id))
-    conn.execute("DELETE FROM classroom_assignments WHERE classroom_id=? AND student_id=?", (class_id, student_id))
-    conn.execute("DELETE FROM classroom_messages WHERE classroom_id=? AND student_id=?", (class_id, student_id))
-    conn.commit()
-    conn.close()
+    db.classroom_members.delete_many({"classroom_id": c_oid, "student_id": s_oid})
+    db.classroom_assignments.delete_many({"classroom_id": c_oid, "student_id": s_oid})
+    db.classroom_messages.delete_many({"classroom_id": c_oid, "student_id": s_oid})
 
     flash(f'Student "{student["name"]}" ({student["email"]}) has been successfully removed from "{classroom["class_name"]}".', "success")
-    return redirect(request.referrer or url_for("classrooms", class_id=class_id))
+    return redirect(request.referrer or url_for("classrooms", class_id=str(c_oid)))
 
 
-@router.route("/classrooms/<int:class_id>/resources/upload", methods=["POST"])
+@router.route("/classrooms/<class_id>/resources/upload", methods=["POST"])
 @login_required
 def upload_classroom_resource(class_id):
     if session.get("user_type") != "faculty":
         flash("Only faculty members can upload study materials.", "danger")
         return redirect(url_for("classrooms", class_id=class_id))
 
-    uid = session["user_id"]
-    conn = get_db()
-    classroom = conn.execute(
-        "SELECT id, class_name FROM classrooms WHERE id=? AND faculty_id=?",
-        (class_id, uid),
-    ).fetchone()
+    uid = to_object_id(session["user_id"])
+    c_oid = to_object_id(class_id)
+    db = get_db()
+    classroom = db.classrooms.find_one({"_id": c_oid, "faculty_id": uid}, {"class_name": 1}) if c_oid else None
 
     if not classroom:
-        conn.close()
         flash("Classroom not found or you do not have permission to upload materials.", "danger")
         return redirect(url_for("classrooms"))
 
@@ -836,9 +784,8 @@ def upload_classroom_resource(class_id):
     external_url = request.form.get("external_url", "").strip()
 
     if not title:
-        conn.close()
         flash("Please provide a title for the study material.", "warning")
-        return redirect(url_for("classrooms", class_id=class_id, tab="tab-resources"))
+        return redirect(url_for("classrooms", class_id=str(c_oid), tab="tab-resources"))
 
     file_path = ""
     file_name = ""
@@ -848,18 +795,16 @@ def upload_classroom_resource(class_id):
 
     if resource_type_input == "link":
         if not external_url:
-            conn.close()
             flash("Please provide a valid web link or URL.", "warning")
-            return redirect(url_for("classrooms", class_id=class_id, tab="tab-resources"))
+            return redirect(url_for("classrooms", class_id=str(c_oid), tab="tab-resources"))
         if not (external_url.startswith("http://") or external_url.startswith("https://")):
             external_url = "https://" + external_url
         resource_type = "link"
     else:
         file = request.files.get("resource_file")
         if not file or not file.filename:
-            conn.close()
             flash("Please select a file to upload.", "warning")
-            return redirect(url_for("classrooms", class_id=class_id, tab="tab-resources"))
+            return redirect(url_for("classrooms", class_id=str(c_oid), tab="tab-resources"))
 
         raw_filename = secure_filename(file.filename) or "study_material"
         file_name = file.filename
@@ -896,41 +841,47 @@ def upload_classroom_resource(class_id):
         except Exception:
             file_size = 0
 
-    conn.execute(
-        """INSERT INTO classroom_resources
-           (classroom_id, uploader_id, title, description, resource_type, file_path, file_name, file_size, file_mime, external_url)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (class_id, uid, title, description, resource_type, file_path, file_name, file_size, file_mime, external_url),
-    )
-    conn.commit()
-    conn.close()
+    db.classroom_resources.insert_one({
+        "classroom_id": c_oid,
+        "uploader_id": uid,
+        "title": title,
+        "description": description,
+        "resource_type": resource_type,
+        "file_path": file_path,
+        "file_name": file_name,
+        "file_size": file_size,
+        "file_mime": file_mime,
+        "external_url": external_url,
+        "created_at": now_str(),
+    })
 
     flash(f'Study material "{title}" uploaded successfully! 📚', "success")
-    return redirect(url_for("classrooms", class_id=class_id, tab="tab-resources"))
+    return redirect(url_for("classrooms", class_id=str(c_oid), tab="tab-resources"))
 
 
-def _check_classroom_resource_access(conn, resource_id, uid, user_type):
-    resource = conn.execute("SELECT * FROM classroom_resources WHERE id=?", (resource_id,)).fetchone()
+def _check_classroom_resource_access(db, resource_id, uid, user_type):
+    r_oid = to_object_id(resource_id)
+    u_oid = to_object_id(uid)
+    resource = db.classroom_resources.find_one({"_id": r_oid}) if r_oid else None
     if not resource:
         return None, False
-    classroom_id = resource["classroom_id"]
+    classroom_oid = resource.get("classroom_id")
     if user_type == "faculty":
-        has_access = bool(conn.execute("SELECT 1 FROM classrooms WHERE id=? AND faculty_id=?", (classroom_id, uid)).fetchone())
+        has_access = bool(db.classrooms.find_one({"_id": classroom_oid, "faculty_id": u_oid}, {"_id": 1}))
     else:
-        has_access = bool(conn.execute("SELECT 1 FROM classroom_members WHERE classroom_id=? AND student_id=?", (classroom_id, uid)).fetchone())
-    return resource, has_access
+        has_access = bool(db.classroom_members.find_one({"classroom_id": classroom_oid, "student_id": u_oid}, {"_id": 1}))
+    return serialize_doc(resource), has_access
 
 
-@router.route("/classrooms/resources/<int:resource_id>/download")
+@router.route("/classrooms/resources/<resource_id>/download")
 @login_required
 def download_classroom_resource(resource_id):
     uid = session["user_id"]
     user_type = session.get("user_type", "student")
-    conn = get_db()
-    resource, has_access = _check_classroom_resource_access(conn, resource_id, uid, user_type)
+    db = get_db()
+    resource, has_access = _check_classroom_resource_access(db, resource_id, uid, user_type)
     if resource and has_access:
-        mark_classroom_resources_viewed(conn, resource["classroom_id"], uid, resource_id=resource_id)
-    conn.close()
+        mark_classroom_resources_viewed(db, resource["classroom_id"], uid, resource_id=resource_id)
 
     if not resource:
         flash("Study material not found.", "danger")
@@ -963,16 +914,15 @@ def download_classroom_resource(resource_id):
     return send_from_directory(directory, filename, as_attachment=True, download_name=resource["file_name"] or filename)
 
 
-@router.route("/classrooms/resources/<int:resource_id>/preview")
+@router.route("/classrooms/resources/<resource_id>/preview")
 @login_required
 def preview_classroom_resource(resource_id):
     uid = session["user_id"]
     user_type = session.get("user_type", "student")
-    conn = get_db()
-    resource, has_access = _check_classroom_resource_access(conn, resource_id, uid, user_type)
+    db = get_db()
+    resource, has_access = _check_classroom_resource_access(db, resource_id, uid, user_type)
     if resource and has_access:
-        mark_classroom_resources_viewed(conn, resource["classroom_id"], uid, resource_id=resource_id)
-    conn.close()
+        mark_classroom_resources_viewed(db, resource["classroom_id"], uid, resource_id=resource_id)
 
     if not resource:
         flash("Study material not found.", "danger")
@@ -1005,16 +955,15 @@ def preview_classroom_resource(resource_id):
     return send_from_directory(directory, filename, as_attachment=False, mimetype=resource["file_mime"] or None)
 
 
-@router.route("/classrooms/resources/<int:resource_id>/viewer")
+@router.route("/classrooms/resources/<resource_id>/viewer")
 @login_required
 def view_classroom_resource(resource_id):
     uid = session["user_id"]
     user_type = session.get("user_type", "student")
-    conn = get_db()
-    resource, has_access = _check_classroom_resource_access(conn, resource_id, uid, user_type)
+    db = get_db()
+    resource, has_access = _check_classroom_resource_access(db, resource_id, uid, user_type)
     if resource and has_access:
-        mark_classroom_resources_viewed(conn, resource["classroom_id"], uid, resource_id=resource_id)
-    conn.close()
+        mark_classroom_resources_viewed(db, resource["classroom_id"], uid, resource_id=resource_id)
     if not resource:
         abort(404)
     if not has_access:
@@ -1040,16 +989,15 @@ def view_classroom_resource(resource_id):
     )
 
 
-@router.route("/classrooms/resources/<int:resource_id>/raw")
+@router.route("/classrooms/resources/<resource_id>/raw")
 @login_required
 def preview_classroom_resource_raw(resource_id):
     uid = session["user_id"]
     user_type = session.get("user_type", "student")
-    conn = get_db()
-    resource, has_access = _check_classroom_resource_access(conn, resource_id, uid, user_type)
+    db = get_db()
+    resource, has_access = _check_classroom_resource_access(db, resource_id, uid, user_type)
     if resource and has_access:
-        mark_classroom_resources_viewed(conn, resource["classroom_id"], uid, resource_id=resource_id)
-    conn.close()
+        mark_classroom_resources_viewed(db, resource["classroom_id"], uid, resource_id=resource_id)
     if not resource:
         abort(404)
     if not has_access:
@@ -1059,30 +1007,28 @@ def preview_classroom_resource_raw(resource_id):
     return send_from_directory(directory, filename, as_attachment=False)
 
 
-@router.route("/classrooms/resources/<int:resource_id>/delete", methods=["POST"])
+@router.route("/classrooms/resources/<resource_id>/delete", methods=["POST"])
 @login_required
 def delete_classroom_resource(resource_id):
     if session.get("user_type") != "faculty":
         flash("Only faculty members can delete study materials.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
-    conn = get_db()
-    resource = conn.execute(
-        """SELECT r.*, c.faculty_id
-           FROM classroom_resources r
-           JOIN classrooms c ON c.id = r.classroom_id
-           WHERE r.id=?""",
-        (resource_id,),
-    ).fetchone()
+    uid = to_object_id(session["user_id"])
+    r_oid = to_object_id(resource_id)
+    db = get_db()
+    resource = db.classroom_resources.find_one({"_id": r_oid}) if r_oid else None
+    cls_doc = (
+        db.classrooms.find_one({"_id": resource.get("classroom_id"), "faculty_id": uid}, {"_id": 1})
+        if resource else None
+    )
 
-    if not resource or resource["faculty_id"] != uid:
-        conn.close()
+    if not resource or not cls_doc:
         flash("Resource not found or you do not have permission to delete it.", "danger")
         return redirect(url_for("classrooms"))
 
-    classroom_id = resource["classroom_id"]
-    filepath = resource["file_path"]
+    classroom_id = str(resource["classroom_id"])
+    filepath = resource.get("file_path") or ""
     if filepath:
         fpath = os.path.join(resolve_upload_folder(), filepath)
         try:
@@ -1091,10 +1037,8 @@ def delete_classroom_resource(resource_id):
         except Exception:
             pass
 
-    conn.execute("DELETE FROM resource_views WHERE resource_id=?", (resource_id,))
-    conn.execute("DELETE FROM classroom_resources WHERE id=?", (resource_id,))
-    conn.commit()
-    conn.close()
+    db.resource_views.delete_many({"resource_id": r_oid})
+    db.classroom_resources.delete_one({"_id": r_oid})
 
     flash("Study material removed.", "info")
     return redirect(url_for("classrooms", class_id=classroom_id, tab="tab-resources"))
@@ -1103,114 +1047,104 @@ def delete_classroom_resource(resource_id):
 @router.route("/api/classroom/<string:class_code>/resources/mark-viewed", methods=["POST"])
 @login_required
 def api_mark_classroom_resources_viewed(class_code):
-    """Mark one or all resources in a classroom as viewed in SQLite (`resource_views`)."""
-    uid = session["user_id"]
+    """Mark one or all resources in a classroom as viewed."""
+    uid = to_object_id(session["user_id"])
     user_type = session.get("user_type", "student")
     code = (class_code or "").strip().upper()
-    conn = get_db()
-    try:
-        classroom = conn.execute("SELECT id, faculty_id FROM classrooms WHERE upper(class_code)=?", (code,)).fetchone()
-        if not classroom:
-            return jsonify({"ok": False, "error": "Classroom not found"}), 404
+    db = get_db()
+    classroom = db.classrooms.find_one({"class_code": {"$regex": f"^{re.escape(code)}$", "$options": "i"}}, {"faculty_id": 1})
+    if not classroom:
+        return jsonify({"ok": False, "error": "Classroom not found"}), 404
 
-        if user_type == "faculty":
-            if classroom["faculty_id"] != uid:
-                return jsonify({"ok": False, "error": "Unauthorized"}), 403
-        else:
-            member = conn.execute(
-                "SELECT 1 FROM classroom_members WHERE classroom_id=? AND student_id=?",
-                (classroom["id"], uid),
-            ).fetchone()
-            if not member:
-                return jsonify({"ok": False, "error": "Not enrolled in this classroom"}), 403
+    if user_type == "faculty":
+        if classroom.get("faculty_id") != uid:
+            return jsonify({"ok": False, "error": "Unauthorized"}), 403
+    else:
+        member = db.classroom_members.find_one({"classroom_id": classroom["_id"], "student_id": uid}, {"_id": 1})
+        if not member:
+            return jsonify({"ok": False, "error": "Not enrolled in this classroom"}), 403
 
-        data = request.get_json(silent=True) or {}
-        raw_rid = data.get("resource_id")
-        resource_id = int(raw_rid) if str(raw_rid or "").isdigit() else None
+    data = request.get_json(silent=True) or {}
+    raw_rid = data.get("resource_id")
+    resource_id = to_object_id(raw_rid) if raw_rid else None
 
-        marked = mark_classroom_resources_viewed(conn, classroom["id"], uid, resource_id=resource_id)
-        remaining = get_unread_classroom_resources(conn, classroom["id"], uid)
-        return jsonify({
-            "ok": True,
-            "marked": marked,
-            "unread_count": len(remaining),
-        })
-    finally:
-        conn.close()
+    marked = mark_classroom_resources_viewed(db, classroom["_id"], uid, resource_id=resource_id)
+    remaining = get_unread_classroom_resources(db, classroom["_id"], uid)
+    return jsonify({
+        "ok": True,
+        "marked": marked,
+        "unread_count": len(remaining),
+    })
 
 
-@router.route("/classrooms/assignments/<int:assignment_id>/play", methods=["POST"])
+@router.route("/classrooms/assignments/<assignment_id>/play", methods=["POST"])
 @login_required
 def play_classroom_assignment(assignment_id):
     if session.get("user_type") != "student":
         flash("Only students can start classroom assignments.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
-    conn = get_db()
-    assignment = conn.execute(
-        """SELECT ca.id, ca.classroom_id, ca.student_id, ca.borrowed_task_id
-           FROM classroom_assignments ca
-           JOIN classroom_members cm ON cm.classroom_id = ca.classroom_id AND cm.student_id = ?
-           WHERE ca.id=? AND ca.student_id=?""",
-        (uid, assignment_id, uid),
-    ).fetchone()
+    uid = to_object_id(session["user_id"])
+    a_oid = to_object_id(assignment_id)
+    db = get_db()
+    assignment = db.classroom_assignments.find_one({"_id": a_oid, "student_id": uid}) if a_oid else None
+    is_member = (
+        db.classroom_members.find_one({"classroom_id": assignment["classroom_id"], "student_id": uid}, {"_id": 1})
+        if assignment else None
+    )
 
-    if not assignment:
-        conn.close()
+    if not assignment or not is_member:
         flash("Assignment not found.", "danger")
         return redirect(url_for("classrooms"))
 
-    conn.execute("UPDATE classroom_assignments SET started=1, status='In Progress' WHERE id=?", (assignment_id,))
-    if assignment["borrowed_task_id"]:
-        conn.execute("UPDATE tasks SET status='Pending' WHERE id=? AND user_id=?", (assignment["borrowed_task_id"], uid))
+    db.classroom_assignments.update_one({"_id": a_oid}, {"$set": {"started": 1, "status": "In Progress"}})
+    if assignment.get("borrowed_task_id"):
+        db.tasks.update_one({"_id": assignment["borrowed_task_id"], "user_id": uid}, {"$set": {"status": "Pending"}})
 
-    conn.commit()
-    conn.close()
     flash("Assignment opened. Keep going!", "success")
-    return redirect(url_for("classrooms", class_id=assignment["classroom_id"]))
+    return redirect(url_for("classrooms", class_id=str(assignment["classroom_id"])))
 
 
-@router.route("/classrooms/assignments/<int:assignment_id>/complete", methods=["POST"])
+@router.route("/classrooms/assignments/<assignment_id>/complete", methods=["POST"])
 @login_required
 def complete_classroom_assignment(assignment_id):
     if session.get("user_type") != "student":
         flash("Only students can complete classroom assignments.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
-    conn = get_db()
-    assignment = conn.execute(
-        """SELECT ca.id, ca.classroom_id, ca.student_id, ca.borrowed_task_id
-           FROM classroom_assignments ca
-           JOIN classroom_members cm ON cm.classroom_id = ca.classroom_id AND cm.student_id = ?
-           WHERE ca.id=? AND ca.student_id=?""",
-        (uid, assignment_id, uid),
-    ).fetchone()
+    uid = to_object_id(session["user_id"])
+    a_oid = to_object_id(assignment_id)
+    db = get_db()
+    assignment = db.classroom_assignments.find_one({"_id": a_oid, "student_id": uid}) if a_oid else None
+    is_member = (
+        db.classroom_members.find_one({"classroom_id": assignment["classroom_id"], "student_id": uid}, {"_id": 1})
+        if assignment else None
+    )
 
-    if not assignment:
-        conn.close()
+    if not assignment or not is_member:
         flash("Assignment not found.", "danger")
         return redirect(url_for("classrooms"))
 
-    conn.execute("UPDATE classroom_assignments SET status='Completed', started=1 WHERE id=?", (assignment_id,))
-    if assignment["borrowed_task_id"]:
-        conn.execute("UPDATE tasks SET status='Completed' WHERE id=? AND user_id=?", (assignment["borrowed_task_id"], uid))
+    db.classroom_assignments.update_one({"_id": a_oid}, {"$set": {"status": "Completed", "started": 1}})
+    if assignment.get("borrowed_task_id"):
+        db.tasks.update_one(
+            {"_id": assignment["borrowed_task_id"], "user_id": uid},
+            {"$set": {"status": "Completed", "completed_at": now_str()}},
+        )
 
-    conn.commit()
-    conn.close()
     flash("Classroom assignment marked as completed.", "success")
-    return redirect(url_for("classrooms", class_id=assignment["classroom_id"]))
+    return redirect(url_for("classrooms", class_id=str(assignment["classroom_id"])))
 
 
-@router.route("/classrooms/assignments/<int:assignment_id>/edit", methods=["POST"])
+@router.route("/classrooms/assignments/<assignment_id>/edit", methods=["POST"])
 @login_required
 def edit_classroom_assignment(assignment_id):
     if session.get("user_type") != "faculty":
         flash("Only faculty can edit assignments.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
+    a_oid = to_object_id(assignment_id)
     task_name = request.form.get("task_name", "").strip()
     subject = request.form.get("subject", "").strip() or "General"
     deadline = request.form.get("deadline", "").strip()
@@ -1230,63 +1164,49 @@ def edit_classroom_assignment(assignment_id):
         flash("Deadline cannot be in the past.", "warning")
         return redirect(url_for("classrooms"))
 
-    conn = get_db()
-    assignment = conn.execute(
-        "SELECT id, classroom_id, student_id FROM classroom_assignments WHERE id=? AND faculty_id=?",
-        (assignment_id, uid),
-    ).fetchone()
-
+    db = get_db()
+    assignment = db.classroom_assignments.find_one({"_id": a_oid, "faculty_id": uid}) if a_oid else None
     if not assignment:
-        conn.close()
         flash("Assignment not found.", "danger")
         return redirect(url_for("classrooms"))
 
-    conn.execute(
-        """UPDATE classroom_assignments
-           SET task_name=?, subject=?, deadline=?, instructions=?
-           WHERE id=? AND faculty_id=?""",
-        (task_name, subject, deadline, instructions, assignment_id, uid),
+    db.classroom_assignments.update_one(
+        {"_id": a_oid, "faculty_id": uid},
+        {"$set": {"task_name": task_name, "subject": subject, "deadline": deadline, "instructions": instructions}},
     )
-    conn.commit()
-    conn.close()
     flash("Classroom assignment updated.", "success")
-    return redirect(url_for("classrooms", class_id=assignment["classroom_id"], student_id=assignment["student_id"]))
+    return redirect(url_for("classrooms", class_id=str(assignment["classroom_id"]), student_id=str(assignment["student_id"])))
 
 
-@router.route("/classrooms/assignments/<int:assignment_id>/submit", methods=["POST"])
+@router.route("/classrooms/assignments/<assignment_id>/submit", methods=["POST"])
 @login_required
 def submit_classroom_assignment(assignment_id):
     if session.get("user_type") != "student":
         flash("Only students can submit assignments.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
-    conn = get_db()
-    assignment = conn.execute(
-        """SELECT ca.id, ca.classroom_id, ca.student_id, ca.task_name, ca.deadline, ca.borrowed_task_id
-           FROM classroom_assignments ca
-           JOIN classroom_members cm ON cm.classroom_id = ca.classroom_id AND cm.student_id = ?
-           WHERE ca.id=? AND ca.student_id=?""",
-        (uid, assignment_id, uid),
-    ).fetchone()
+    uid = to_object_id(session["user_id"])
+    a_oid = to_object_id(assignment_id)
+    db = get_db()
+    assignment = db.classroom_assignments.find_one({"_id": a_oid, "student_id": uid}) if a_oid else None
+    is_member = (
+        db.classroom_members.find_one({"classroom_id": assignment["classroom_id"], "student_id": uid}, {"_id": 1})
+        if assignment else None
+    )
 
-    if not assignment:
-        conn.close()
+    if not assignment or not is_member:
         flash("Assignment not found or unauthorized.", "danger")
         return redirect(url_for("classrooms"))
 
     submission_text = request.form.get("submission_text", "").strip()
     submission_file = request.files.get("submission_file")
 
-    existing_sub = conn.execute(
-        "SELECT id, file_path, file_name, file_size, file_mime FROM classroom_submissions WHERE assignment_id=? AND student_id=?",
-        (assignment_id, uid),
-    ).fetchone()
+    existing_sub = db.classroom_submissions.find_one({"assignment_id": a_oid, "student_id": uid})
 
-    file_path = existing_sub["file_path"] if existing_sub and existing_sub["file_path"] else ""
-    file_name = existing_sub["file_name"] if existing_sub and existing_sub["file_name"] else ""
-    file_size = existing_sub["file_size"] if existing_sub and existing_sub["file_size"] else 0
-    file_mime = existing_sub["file_mime"] if existing_sub and existing_sub["file_mime"] else ""
+    file_path = existing_sub.get("file_path", "") if existing_sub else ""
+    file_name = existing_sub.get("file_name", "") if existing_sub else ""
+    file_size = existing_sub.get("file_size", 0) if existing_sub else 0
+    file_mime = existing_sub.get("file_mime", "") if existing_sub else ""
 
     if submission_file and submission_file.filename:
         save_dir = os.path.join(resolve_upload_folder(), "classroom_submissions")
@@ -1304,67 +1224,79 @@ def submit_classroom_assignment(assignment_id):
             file_size = 0
 
     if not submission_text and not file_path:
-        conn.close()
         flash("Please provide either a text response or upload a file for your submission.", "warning")
-        return redirect(url_for("classrooms", class_id=assignment["classroom_id"], tab="tab-student-tasks"))
+        return redirect(url_for("classrooms", class_id=str(assignment["classroom_id"]), tab="tab-student-tasks"))
 
-    now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    late_flag = 1 if is_submission_late(now_ts, assignment["deadline"]) else 0
+    now_ts = now_str()
+    late_flag = 1 if is_submission_late(now_ts, assignment.get("deadline")) else 0
     sub_status = "Submitted Late" if late_flag else "Submitted"
 
     if existing_sub:
-        conn.execute(
-            """UPDATE classroom_submissions
-               SET submission_text=?, file_path=?, file_name=?, file_size=?, file_mime=?,
-                   submitted_at=?, status=?, is_late=?
-               WHERE id=?""",
-            (submission_text, file_path, file_name, file_size, file_mime, now_ts, sub_status, late_flag, existing_sub["id"]),
+        db.classroom_submissions.update_one(
+            {"_id": existing_sub["_id"]},
+            {
+                "$set": {
+                    "submission_text": submission_text,
+                    "file_path": file_path,
+                    "file_name": file_name,
+                    "file_size": file_size,
+                    "file_mime": file_mime,
+                    "submitted_at": now_ts,
+                    "status": sub_status,
+                    "is_late": late_flag,
+                }
+            },
         )
     else:
-        conn.execute(
-            """INSERT INTO classroom_submissions
-               (assignment_id, classroom_id, student_id, submission_text, file_path, file_name, file_size, file_mime, submitted_at, status, is_late)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (assignment_id, assignment["classroom_id"], uid, submission_text, file_path, file_name, file_size, file_mime, now_ts, sub_status, late_flag),
+        db.classroom_submissions.insert_one({
+            "assignment_id": a_oid,
+            "classroom_id": assignment["classroom_id"],
+            "student_id": uid,
+            "submission_text": submission_text,
+            "file_path": file_path,
+            "file_name": file_name,
+            "file_size": file_size,
+            "file_mime": file_mime,
+            "submitted_at": now_ts,
+            "status": sub_status,
+            "grade": "",
+            "feedback": "",
+            "graded_at": None,
+            "is_late": late_flag,
+        })
+
+    db.classroom_assignments.update_one({"_id": a_oid}, {"$set": {"status": sub_status, "started": 1}})
+    if assignment.get("borrowed_task_id"):
+        db.tasks.update_one(
+            {"_id": assignment["borrowed_task_id"], "user_id": uid},
+            {"$set": {"status": "Completed", "completed_at": now_ts}},
         )
 
-    conn.execute("UPDATE classroom_assignments SET status=?, started=1 WHERE id=?", (sub_status, assignment_id))
-    if assignment["borrowed_task_id"]:
-        conn.execute("UPDATE tasks SET status='Completed' WHERE id=? AND user_id=?", (assignment["borrowed_task_id"], uid))
-
-    conn.commit()
-    conn.close()
-
     flash(f'Work for "{assignment["task_name"]}" submitted successfully! 🚀', "success")
-    return redirect(url_for("classrooms", class_id=assignment["classroom_id"], tab="tab-student-tasks"))
+    return redirect(url_for("classrooms", class_id=str(assignment["classroom_id"]), tab="tab-student-tasks"))
 
 
 def _serve_submission_file(submission_id, as_attachment):
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     user_type = session.get("user_type", "student")
-    conn = get_db()
-    submission = conn.execute(
-        """SELECT s.*, c.faculty_id
-           FROM classroom_submissions s
-           JOIN classrooms c ON c.id = s.classroom_id
-           WHERE s.id=?""",
-        (submission_id,),
-    ).fetchone()
-    conn.close()
+    s_oid = to_object_id(submission_id)
+    db = get_db()
+    submission = db.classroom_submissions.find_one({"_id": s_oid}) if s_oid else None
+    cls_doc = db.classrooms.find_one({"_id": submission.get("classroom_id")}, {"faculty_id": 1}) if submission else None
 
-    if not submission:
+    if not submission or not cls_doc:
         flash("Submission not found.", "danger")
         return redirect(url_for("classrooms"))
 
-    has_access = (user_type == "faculty" and submission["faculty_id"] == uid) or (
-        user_type == "student" and submission["student_id"] == uid
+    has_access = (user_type == "faculty" and cls_doc.get("faculty_id") == uid) or (
+        user_type == "student" and submission.get("student_id") == uid
     )
     if not has_access:
         flash("You do not have permission to access this submission.", "danger")
         return redirect(url_for("classrooms"))
 
     upload_folder = resolve_upload_folder()
-    filepath = submission["file_path"]
+    filepath = submission.get("file_path") or ""
     if not filepath or ".." in filepath or filepath.startswith("/") or filepath.startswith("\\"):
         abort(400)
 
@@ -1379,86 +1311,77 @@ def _serve_submission_file(submission_id, as_attachment):
     full_path = os.path.join(directory, filename)
     if not os.path.exists(full_path):
         flash("The requested submission file was not found on the server.", "danger")
-        return redirect(url_for("classrooms", class_id=submission["classroom_id"]))
+        return redirect(url_for("classrooms", class_id=str(submission["classroom_id"])))
 
     if as_attachment:
-        return send_from_directory(directory, filename, as_attachment=True, download_name=submission["file_name"] or filename)
-    return send_from_directory(directory, filename, as_attachment=False, mimetype=submission["file_mime"] or None)
+        return send_from_directory(directory, filename, as_attachment=True, download_name=submission.get("file_name") or filename)
+    return send_from_directory(directory, filename, as_attachment=False, mimetype=submission.get("file_mime") or None)
 
 
-@router.route("/classrooms/submissions/<int:submission_id>/download")
+@router.route("/classrooms/submissions/<submission_id>/download")
 @login_required
 def download_classroom_submission(submission_id):
     return _serve_submission_file(submission_id, as_attachment=True)
 
 
-@router.route("/classrooms/submissions/<int:submission_id>/preview")
+@router.route("/classrooms/submissions/<submission_id>/preview")
 @login_required
 def preview_classroom_submission(submission_id):
     return _serve_submission_file(submission_id, as_attachment=False)
 
 
-@router.route("/classrooms/submissions/<int:submission_id>/grade", methods=["POST"])
+@router.route("/classrooms/submissions/<submission_id>/grade", methods=["POST"])
 @login_required
 def grade_classroom_submission(submission_id):
     if session.get("user_type") != "faculty":
         flash("Only faculty can grade submissions.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
+    s_oid = to_object_id(submission_id)
     grade = request.form.get("grade", "").strip()
     feedback = request.form.get("feedback", "").strip()
     status_input = request.form.get("status", "Reviewed").strip()
 
-    conn = get_db()
-    submission = conn.execute(
-        """SELECT s.*, c.faculty_id
-           FROM classroom_submissions s
-           JOIN classrooms c ON c.id = s.classroom_id
-           WHERE s.id=?""",
-        (submission_id,),
-    ).fetchone()
+    db = get_db()
+    submission = db.classroom_submissions.find_one({"_id": s_oid}) if s_oid else None
+    cls_doc = db.classrooms.find_one({"_id": submission.get("classroom_id")}, {"faculty_id": 1}) if submission else None
 
-    if not submission or submission["faculty_id"] != uid:
-        conn.close()
+    if not submission or not cls_doc or cls_doc.get("faculty_id") != uid:
         flash("Submission not found or unauthorized.", "danger")
         return redirect(url_for("classrooms"))
 
-    conn.execute(
-        """UPDATE classroom_submissions
-           SET grade=?, feedback=?, status=?, graded_at=CURRENT_TIMESTAMP
-           WHERE id=?""",
-        (grade, feedback, status_input, submission_id),
+    db.classroom_submissions.update_one(
+        {"_id": s_oid},
+        {"$set": {"grade": grade, "feedback": feedback, "status": status_input, "graded_at": now_str()}},
     )
-    conn.execute("UPDATE classroom_assignments SET status=? WHERE id=?", (status_input, submission["assignment_id"]))
-    conn.commit()
-    conn.close()
+    db.classroom_assignments.update_one(
+        {"_id": submission["assignment_id"]},
+        {"$set": {"status": status_input}},
+    )
 
     flash("Submission evaluation and feedback saved! ✨", "success")
-    return redirect(url_for("classrooms", class_id=submission["classroom_id"], tab="tab-tasks"))
+    return redirect(url_for("classrooms", class_id=str(submission["classroom_id"]), tab="tab-tasks"))
 
 
-@router.route("/classrooms/assignments/<int:assignment_id>/delete", methods=["POST"])
+@router.route("/classrooms/assignments/<assignment_id>/delete", methods=["POST"])
 @login_required
 def delete_classroom_assignment(assignment_id):
     if session.get("user_type") != "faculty":
         flash("Only faculty can delete assignments.", "danger")
         return redirect(url_for("classrooms"))
 
-    uid = session["user_id"]
-    conn = get_db()
-    assignment = conn.execute(
-        "SELECT id, classroom_id, student_id, attachment_path FROM classroom_assignments WHERE id=? AND faculty_id=?",
-        (assignment_id, uid),
-    ).fetchone()
+    uid = to_object_id(session["user_id"])
+    a_oid = to_object_id(assignment_id)
+    db = get_db()
+    assignment = db.classroom_assignments.find_one({"_id": a_oid, "faculty_id": uid}) if a_oid else None
 
     if not assignment:
-        conn.close()
         flash("Assignment not found.", "danger")
         return redirect(url_for("classrooms"))
 
     upload_folder = resolve_upload_folder()
-    if assignment["attachment_path"]:
+    if assignment.get("attachment_path"):
         fpath = os.path.join(upload_folder, assignment["attachment_path"])
         try:
             if os.path.exists(fpath):
@@ -1466,9 +1389,8 @@ def delete_classroom_assignment(assignment_id):
         except Exception:
             pass
 
-    sub_rows = conn.execute("SELECT file_path FROM classroom_submissions WHERE assignment_id=?", (assignment_id,)).fetchall()
-    for s in sub_rows:
-        if s["file_path"]:
+    for s in db.classroom_submissions.find({"assignment_id": a_oid}, {"file_path": 1}):
+        if s.get("file_path"):
             fpath = os.path.join(upload_folder, s["file_path"])
             try:
                 if os.path.exists(fpath):
@@ -1476,9 +1398,7 @@ def delete_classroom_assignment(assignment_id):
             except Exception:
                 pass
 
-    conn.execute("DELETE FROM classroom_submissions WHERE assignment_id=?", (assignment_id,))
-    conn.execute("DELETE FROM classroom_assignments WHERE id=? AND faculty_id=?", (assignment_id, uid))
-    conn.commit()
-    conn.close()
+    db.classroom_submissions.delete_many({"assignment_id": a_oid})
+    db.classroom_assignments.delete_one({"_id": a_oid, "faculty_id": uid})
     flash("Classroom assignment deleted.", "info")
-    return redirect(url_for("classrooms", class_id=assignment["classroom_id"], student_id=assignment["student_id"]))
+    return redirect(url_for("classrooms", class_id=str(assignment["classroom_id"]), student_id=str(assignment["student_id"])))

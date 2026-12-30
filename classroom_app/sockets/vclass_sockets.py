@@ -1,7 +1,7 @@
 """
 SocketIO signaling & real-time control handlers for Native WebRTC V-Class.
 Handles room join/leave, SDP/ICE relay, in-class chat, kick/proctoring removal,
-and end-of-class broadcast with SQLite attendance persistence.
+and end-of-class broadcast with MongoDB attendance persistence.
 """
 
 import threading
@@ -15,6 +15,7 @@ from classroom_app.services.vclass_service import (
     record_student_join,
     record_student_leave,
 )
+from classroom_app.utils.mongo_helpers import is_valid_object_id, to_object_id
 
 _lock = threading.Lock()
 # sid -> {sid, room_name, session_id, user_id, user_name, role}
@@ -37,16 +38,18 @@ def _remove_peer_entry(sid: str):
         return peer
 
 
-def _find_student_sids(session_id: int, student_id: int) -> list[str]:
+def _find_student_sids(session_id, student_id) -> list[str]:
+    sid_str = str(session_id)
+    uid_str = str(student_id)
     with _lock:
         return [
             p["sid"]
             for p in _active_peers.values()
-            if p.get("session_id") == session_id and p.get("user_id") == student_id
+            if str(p.get("session_id")) == sid_str and str(p.get("user_id")) == uid_str
         ]
 
 
-def emit_vclass_force_remove(socketio, session_id: int, student_id: int, reason: str = ""):
+def emit_vclass_force_remove(socketio, session_id, student_id, reason: str = ""):
     """Emit `force-remove` to active sockets of a removed student and notify peers."""
     target_sids = _find_student_sids(session_id, student_id)
     for target_sid in target_sids:
@@ -54,7 +57,7 @@ def emit_vclass_force_remove(socketio, session_id: int, student_id: int, reason:
         socketio.emit(
             "force-remove",
             {
-                "session_id": session_id,
+                "session_id": str(session_id),
                 "reason": reason or "You were removed from this V-Class.",
                 "redirect_url": "/dashboard?vclass_removed=1",
             },
@@ -73,14 +76,14 @@ def emit_vclass_force_remove(socketio, session_id: int, student_id: int, reason:
             )
 
 
-def emit_vclass_ended(socketio, room_name: str, session_id: int):
+def emit_vclass_ended(socketio, room_name: str, session_id):
     """Notify all connected peers in `room_name` that the V-Class has ended."""
     if not room_name:
         return
     socketio.emit(
         "class-ended",
         {
-            "session_id": session_id,
+            "session_id": str(session_id),
             "message": "This V-Class session has been ended by the instructor.",
             "redirect_url": "/dashboard",
         },
@@ -102,7 +105,8 @@ def register_vclass_sockets(socketio):
     def on_join_vclass(data):
         data = data or {}
         uid = session.get("user_id")
-        if not uid:
+        uid_oid = to_object_id(uid)
+        if not uid_oid:
             emit("vclass-error", {"message": "Authentication required."})
             return
 
@@ -110,52 +114,47 @@ def register_vclass_sockets(socketio):
         user_name = session.get("user_name") or data.get("user_name") or "Participant"
         room_name = str(data.get("room_name") or "").strip()
         raw_sid = data.get("session_id")
-        if not room_name or not str(raw_sid or "").isdigit():
+        session_oid = to_object_id(raw_sid)
+        if not room_name or not session_oid:
             emit("vclass-error", {"message": "Invalid V-Class room details."})
             return
 
-        session_id = int(raw_sid)
-        conn = get_db()
-        try:
-            vs = conn.execute(
-                "SELECT * FROM vclass_sessions WHERE id=? AND room_name=?",
-                (session_id, room_name),
-            ).fetchone()
-            if not vs or int(vs["is_live"] or 0) != 1:
-                emit("class-ended", {"session_id": session_id, "redirect_url": "/dashboard"})
+        session_id = str(session_oid)
+        db = get_db()
+        vs = db.vclass_sessions.find_one({"_id": session_oid, "room_name": room_name})
+        if not vs or int(vs.get("is_live") or 0) != 1:
+            emit("class-ended", {"session_id": session_id, "redirect_url": "/dashboard"})
+            return
+
+        if role == "faculty":
+            if vs.get("faculty_id") != uid_oid:
+                emit("vclass-error", {"message": "Unauthorized host."})
+                return
+        else:
+            enrolled = db.classroom_members.find_one(
+                {"classroom_id": vs.get("classroom_id"), "student_id": uid_oid},
+                {"_id": 1},
+            )
+            if not enrolled:
+                emit("vclass-error", {"message": "Not enrolled in this classroom."})
                 return
 
-            if role == "faculty":
-                if vs["faculty_id"] != uid:
-                    emit("vclass-error", {"message": "Unauthorized host."})
-                    return
-            else:
-                enrolled = conn.execute(
-                    "SELECT 1 FROM classroom_members WHERE classroom_id=? AND student_id=?",
-                    (vs["classroom_id"], uid),
-                ).fetchone()
-                if not enrolled:
-                    emit("vclass-error", {"message": "Not enrolled in this classroom."})
-                    return
+            att = db.vclass_attendance.find_one(
+                {"session_id": session_oid, "student_id": uid_oid},
+                {"removed_for_violation": 1},
+            )
+            if att and int(att.get("removed_for_violation") or 0) == 1:
+                emit(
+                    "force-remove",
+                    {
+                        "session_id": session_id,
+                        "reason": "You were removed from this V-Class after 5 face-detection warnings.",
+                        "redirect_url": "/dashboard?vclass_removed=1",
+                    },
+                )
+                return
 
-                att = conn.execute(
-                    "SELECT removed_for_violation FROM vclass_attendance WHERE session_id=? AND student_id=?",
-                    (session_id, uid),
-                ).fetchone()
-                if att and int(att["removed_for_violation"] or 0) == 1:
-                    emit(
-                        "force-remove",
-                        {
-                            "session_id": session_id,
-                            "reason": "You were removed from this V-Class after 5 face-detection warnings.",
-                            "redirect_url": "/dashboard?vclass_removed=1",
-                        },
-                    )
-                    return
-
-                record_student_join(conn, session_id, uid)
-        finally:
-            conn.close()
+            record_student_join(db, session_oid, uid_oid)
 
         sid = request.sid
         join_room(room_name)
@@ -164,7 +163,7 @@ def register_vclass_sockets(socketio):
             "sid": sid,
             "room_name": room_name,
             "session_id": session_id,
-            "user_id": int(uid),
+            "user_id": str(uid_oid),
             "user_name": str(user_name),
             "role": str(role),
         }
@@ -235,41 +234,42 @@ def register_vclass_sockets(socketio):
     def on_kick_student(data):
         data = data or {}
         uid = session.get("user_id")
+        uid_oid = to_object_id(uid)
         with _lock:
             actor = _active_peers.get(request.sid)
-        if not uid or not actor:
+        if not uid_oid or not actor:
             return
 
         session_id = actor["session_id"]
+        session_oid = to_object_id(session_id)
         target_user_id = data.get("target_user_id")
         reason = str(data.get("reason") or "Removed from V-Class.").strip()
 
-        if actor["role"] == "faculty" and str(target_user_id or "").isdigit():
-            student_id = int(target_user_id)
-            conn = get_db()
-            try:
-                vs = conn.execute(
-                    "SELECT id FROM vclass_sessions WHERE id=? AND faculty_id=?",
-                    (session_id, uid),
-                ).fetchone()
-                if not vs:
-                    return
-                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                conn.execute(
-                    """UPDATE vclass_attendance
-                       SET status='Removed',
-                           removed_for_violation=1,
-                           left_at=COALESCE(left_at, ?),
-                           notes=?
-                       WHERE session_id=? AND student_id=?""",
-                    (now_str, reason, session_id, student_id),
-                )
-                conn.commit()
-            finally:
-                conn.close()
-            emit_vclass_force_remove(socketio, session_id, student_id, reason=reason)
-        elif int(uid) == int(actor["user_id"]):
-            emit_vclass_force_remove(socketio, session_id, int(uid), reason=reason)
+        if actor["role"] == "faculty" and is_valid_object_id(target_user_id):
+            student_oid = to_object_id(target_user_id)
+            db = get_db()
+            vs = db.vclass_sessions.find_one(
+                {"_id": session_oid, "faculty_id": uid_oid},
+                {"_id": 1},
+            )
+            if not vs:
+                return
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            att = db.vclass_attendance.find_one({"session_id": session_oid, "student_id": student_oid})
+            db.vclass_attendance.update_one(
+                {"session_id": session_oid, "student_id": student_oid},
+                {
+                    "$set": {
+                        "status": "Removed",
+                        "removed_for_violation": 1,
+                        "left_at": (att or {}).get("left_at") or now_str,
+                        "notes": reason,
+                    }
+                },
+            )
+            emit_vclass_force_remove(socketio, session_id, str(student_oid), reason=reason)
+        elif str(uid_oid) == str(actor["user_id"]):
+            emit_vclass_force_remove(socketio, session_id, str(uid_oid), reason=reason)
 
     @socketio.on("end-vclass")
     def on_end_vclass(data):
@@ -282,11 +282,8 @@ def register_vclass_sockets(socketio):
 
         session_id = actor["session_id"]
         room_name = actor["room_name"]
-        conn = get_db()
-        try:
-            end_vclass_session(conn, session_id, uid)
-        finally:
-            conn.close()
+        db = get_db()
+        end_vclass_session(db, session_id, uid)
 
         emit_vclass_ended(socketio, room_name, session_id)
 
@@ -298,11 +295,8 @@ def register_vclass_sockets(socketio):
         leave_room(room_name)
 
         if peer["role"] != "faculty":
-            conn = get_db()
-            try:
-                record_student_leave(conn, peer["session_id"], peer["user_id"])
-            finally:
-                conn.close()
+            db = get_db()
+            record_student_leave(db, peer["session_id"], peer["user_id"])
 
         emit(
             "user-left",

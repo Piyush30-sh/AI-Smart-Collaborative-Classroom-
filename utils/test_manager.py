@@ -147,48 +147,47 @@ def resolve_student_test_status(test_row, attempt_row, now=None):
     return STATUS_ACTIVE
 
 
-def get_assigned_student_ids(conn, test_row):
-    """Return sorted distinct student IDs assigned to a test."""
-    test_id = test_row["id"]
-    scope = (test_row["assignment_scope"] or "classroom").strip().lower()
-    classroom_id = test_row["classroom_id"]
+def get_assigned_student_ids(db, test_row):
+    """Return sorted distinct student ID strings assigned to a test."""
+    from classroom_app.utils.mongo_helpers import to_object_id
+
+    test_oid = to_object_id(test_row.get("_id") or test_row.get("id"))
+    scope = (test_row.get("assignment_scope") or "classroom").strip().lower()
+    classroom_oid = to_object_id(test_row.get("classroom_id"))
 
     ids = set()
-    rows = conn.execute(
-        "SELECT student_id FROM test_assignments WHERE test_id = ?",
-        (test_id,),
-    ).fetchall()
-    for r in rows:
-        ids.add(int(r["student_id"]))
+    if test_oid:
+        for r in db.test_assignments.find({"test_id": test_oid}, {"student_id": 1}):
+            if r.get("student_id"):
+                ids.add(str(r["student_id"]))
 
-    if scope == "classroom" and classroom_id:
-        c_rows = conn.execute(
-            "SELECT student_id FROM classroom_members WHERE classroom_id = ?",
-            (classroom_id,),
-        ).fetchall()
-        for r in c_rows:
-            ids.add(int(r["student_id"]))
+    if scope == "classroom" and classroom_oid:
+        for r in db.classroom_members.find({"classroom_id": classroom_oid}, {"student_id": 1}):
+            if r.get("student_id"):
+                ids.add(str(r["student_id"]))
 
     return sorted(ids)
 
 
-def is_student_assigned(conn, test_row, student_id):
+def is_student_assigned(db, test_row, student_id):
     """Verify whether a given student is assigned to the test."""
-    test_id = test_row["id"]
-    explicit = conn.execute(
-        "SELECT 1 FROM test_assignments WHERE test_id = ? AND student_id = ?",
-        (test_id, student_id),
-    ).fetchone()
+    from classroom_app.utils.mongo_helpers import to_object_id
+
+    test_oid = to_object_id(test_row.get("_id") or test_row.get("id"))
+    stu_oid = to_object_id(student_id)
+    if not test_oid or not stu_oid:
+        return False
+
+    explicit = db.test_assignments.find_one({"test_id": test_oid, "student_id": stu_oid}, {"_id": 1})
     if explicit:
         return True
 
-    scope = (test_row["assignment_scope"] or "classroom").strip().lower()
-    classroom_id = test_row["classroom_id"]
-    if scope == "classroom" and classroom_id:
-        member = conn.execute(
-            "SELECT 1 FROM classroom_members WHERE classroom_id = ? AND student_id = ?",
-            (classroom_id, student_id),
-        ).fetchone()
+    scope = (test_row.get("assignment_scope") or "classroom").strip().lower()
+    classroom_oid = to_object_id(test_row.get("classroom_id"))
+    if scope == "classroom" and classroom_oid:
+        member = db.classroom_members.find_one(
+            {"classroom_id": classroom_oid, "student_id": stu_oid}, {"_id": 1}
+        )
         if member:
             return True
     return False
@@ -460,11 +459,19 @@ def evaluate_coding_question(code, language, coding_problem, marks=0, sample_onl
     }
 
 
-def save_answer_payload(conn, attempt_id, test_id, student_id, question_row, payload):
+def save_answer_payload(db, attempt_id, test_id, student_id, question_row, payload):
     """Persist a student's answer for a single question (autosave or submit)."""
-    q_id = question_row["id"]
-    q_type = question_row["question_type"]
-    q_marks = float(question_row["marks"] or 0)
+    from classroom_app.utils.mongo_helpers import to_object_id
+
+    att_oid = to_object_id(attempt_id)
+    test_oid = to_object_id(test_id)
+    stu_oid = to_object_id(student_id)
+    q_oid = to_object_id(question_row.get("_id") or question_row.get("id"))
+    if not (att_oid and test_oid and stu_oid and q_oid):
+        return
+
+    q_type = question_row.get("question_type", "mcq")
+    q_marks = float(question_row.get("marks") or 0)
 
     answer_text = ""
     selected_options_json = "[]"
@@ -481,7 +488,7 @@ def save_answer_payload(conn, attempt_id, test_id, student_id, question_row, pay
             cleaned = [raw_sel.strip()]
         else:
             cleaned = []
-        if not int(question_row["mcq_multiple"] or 0) and len(cleaned) > 1:
+        if not int(question_row.get("mcq_multiple") or 0) and len(cleaned) > 1:
             cleaned = cleaned[:1]
         selected_options_json = json.dumps(cleaned)
     elif q_type == "qa":
@@ -490,44 +497,53 @@ def save_answer_payload(conn, attempt_id, test_id, student_id, question_row, pay
         code_submission = str(payload.get("code_submission") or "")
         code_language = str(payload.get("code_language") or "python").strip().lower() or "python"
 
-    existing = conn.execute(
-        "SELECT id FROM test_answers WHERE attempt_id = ? AND question_id = ?",
-        (attempt_id, q_id),
-    ).fetchone()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    existing = db.test_answers.find_one({"attempt_id": att_oid, "question_id": q_oid}, {"_id": 1})
 
     if existing:
-        conn.execute(
-            """UPDATE test_answers
-               SET answer_text = ?,
-                   selected_options_json = ?,
-                   code_submission = ?,
-                   code_language = ?,
-                   max_marks = ?,
-                   updated_at = CURRENT_TIMESTAMP
-               WHERE id = ?""",
-            (answer_text, selected_options_json, code_submission, code_language, q_marks, existing["id"]),
+        db.test_answers.update_one(
+            {"_id": existing["_id"]},
+            {
+                "$set": {
+                    "answer_text": answer_text,
+                    "selected_options_json": selected_options_json,
+                    "code_submission": code_submission,
+                    "code_language": code_language,
+                    "max_marks": q_marks,
+                    "updated_at": now_str,
+                }
+            },
         )
     else:
-        conn.execute(
-            """INSERT INTO test_answers (
-                   attempt_id, test_id, question_id, student_id,
-                   answer_text, selected_options_json, code_submission, code_language, max_marks
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (attempt_id, test_id, q_id, student_id,
-             answer_text, selected_options_json, code_submission, code_language, q_marks),
-        )
+        db.test_answers.insert_one({
+            "attempt_id": att_oid,
+            "test_id": test_oid,
+            "question_id": q_oid,
+            "student_id": stu_oid,
+            "answer_text": answer_text,
+            "selected_options_json": selected_options_json,
+            "code_submission": code_submission,
+            "code_language": code_language,
+            "code_output_json": "{}",
+            "is_auto_evaluated": 0,
+            "marks_awarded": None,
+            "max_marks": q_marks,
+            "evaluator_comment": "",
+            "updated_at": now_str,
+        })
 
 
-def evaluate_attempt_auto(conn, test_row, attempt_row):
+def evaluate_attempt_auto(db, test_row, attempt_row):
     """Auto-evaluate MCQ and supported coding answers and recompute attempt totals."""
-    test_id = test_row["id"]
-    attempt_id = attempt_row["id"]
-    student_id = attempt_row["student_id"]
+    from classroom_app.utils.mongo_helpers import to_object_id
 
-    questions = conn.execute(
-        "SELECT * FROM test_questions WHERE test_id = ? ORDER BY question_order ASC, id ASC",
-        (test_id,),
-    ).fetchall()
+    test_oid = to_object_id(test_row.get("_id") or test_row.get("id"))
+    att_oid = to_object_id(attempt_row.get("_id") or attempt_row.get("id"))
+    stu_oid = to_object_id(attempt_row.get("student_id"))
+
+    questions = list(
+        db.test_questions.find({"test_id": test_oid}).sort([("question_order", 1), ("_id", 1)])
+    )
 
     auto_score = 0.0
     manual_score = 0.0
@@ -535,35 +551,38 @@ def evaluate_attempt_auto(conn, test_row, attempt_row):
     needs_manual = False
 
     for q in questions:
-        q_id = q["id"]
-        q_type = q["question_type"]
-        q_marks = float(q["marks"] or 0)
+        q_oid = q["_id"]
+        q_type = q.get("question_type", "mcq")
+        q_marks = float(q.get("marks") or 0)
         max_marks += q_marks
 
-        ans = conn.execute(
-            "SELECT * FROM test_answers WHERE attempt_id = ? AND question_id = ?",
-            (attempt_id, q_id),
-        ).fetchone()
-
+        ans = db.test_answers.find_one({"attempt_id": att_oid, "question_id": q_oid})
         if not ans:
-            conn.execute(
-                """INSERT INTO test_answers (
-                       attempt_id, test_id, question_id, student_id, max_marks
-                   ) VALUES (?, ?, ?, ?, ?)""",
-                (attempt_id, test_id, q_id, student_id, q_marks),
-            )
-            ans = conn.execute(
-                "SELECT * FROM test_answers WHERE attempt_id = ? AND question_id = ?",
-                (attempt_id, q_id),
-            ).fetchone()
+            ins = db.test_answers.insert_one({
+                "attempt_id": att_oid,
+                "test_id": test_oid,
+                "question_id": q_oid,
+                "student_id": stu_oid,
+                "answer_text": "",
+                "selected_options_json": "[]",
+                "code_submission": "",
+                "code_language": "python",
+                "code_output_json": "{}",
+                "is_auto_evaluated": 0,
+                "marks_awarded": None,
+                "max_marks": q_marks,
+                "evaluator_comment": "",
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            })
+            ans = db.test_answers.find_one({"_id": ins.inserted_id})
 
         if q_type == "mcq":
             try:
-                correct_list = json.loads(q["correct_answers_json"] or "[]")
+                correct_list = json.loads(q.get("correct_answers_json") or "[]")
             except Exception:
                 correct_list = []
             try:
-                selected_list = json.loads(ans["selected_options_json"] or "[]")
+                selected_list = json.loads(ans.get("selected_options_json") or "[]")
             except Exception:
                 selected_list = []
 
@@ -571,22 +590,20 @@ def evaluate_attempt_auto(conn, test_row, attempt_row):
             selected_set = {str(x).strip().lower() for x in selected_list if str(x).strip()}
             awarded = q_marks if (correct_set and selected_set == correct_set) else 0.0
 
-            conn.execute(
-                """UPDATE test_answers
-                   SET is_auto_evaluated = 1, marks_awarded = ?, max_marks = ?
-                   WHERE id = ?""",
-                (awarded, q_marks, ans["id"]),
+            db.test_answers.update_one(
+                {"_id": ans["_id"]},
+                {"$set": {"is_auto_evaluated": 1, "marks_awarded": awarded, "max_marks": q_marks}},
             )
             auto_score += awarded
 
         elif q_type == "coding":
             try:
-                coding_prob = json.loads(q["coding_problem_json"] or "{}")
+                coding_prob = json.loads(q.get("coding_problem_json") or "{}")
             except Exception:
                 coding_prob = {}
 
-            code_text = ans["code_submission"] or ""
-            lang = ans["code_language"] or "python"
+            code_text = ans.get("code_submission") or ""
+            lang = ans.get("code_language") or "python"
 
             if not code_text.strip():
                 eval_res = {
@@ -603,42 +620,55 @@ def evaluate_attempt_auto(conn, test_row, attempt_row):
 
             if eval_res["auto_evaluated"]:
                 awarded = float(eval_res["marks_awarded"] or 0.0)
-                conn.execute(
-                    """UPDATE test_answers
-                       SET is_auto_evaluated = 1, marks_awarded = ?, max_marks = ?, code_output_json = ?
-                       WHERE id = ?""",
-                    (awarded, q_marks, json.dumps(eval_res), ans["id"]),
+                db.test_answers.update_one(
+                    {"_id": ans["_id"]},
+                    {
+                        "$set": {
+                            "is_auto_evaluated": 1,
+                            "marks_awarded": awarded,
+                            "max_marks": q_marks,
+                            "code_output_json": json.dumps(eval_res),
+                        }
+                    },
                 )
                 auto_score += awarded
             else:
                 needs_manual = True
-                # Preserve any manually entered mark if already scored
-                existing_mark = ans["marks_awarded"]
+                existing_mark = ans.get("marks_awarded")
                 if existing_mark is not None:
                     manual_score += float(existing_mark)
-                conn.execute(
-                    """UPDATE test_answers
-                       SET is_auto_evaluated = 0, max_marks = ?, code_output_json = ?
-                       WHERE id = ?""",
-                    (q_marks, json.dumps(eval_res), ans["id"]),
+                db.test_answers.update_one(
+                    {"_id": ans["_id"]},
+                    {
+                        "$set": {
+                            "is_auto_evaluated": 0,
+                            "max_marks": q_marks,
+                            "code_output_json": json.dumps(eval_res),
+                        }
+                    },
                 )
 
         else:  # 'qa'
             needs_manual = True
-            existing_mark = ans["marks_awarded"]
+            existing_mark = ans.get("marks_awarded")
             if existing_mark is not None:
                 manual_score += float(existing_mark)
-            conn.execute(
-                "UPDATE test_answers SET is_auto_evaluated = 0, max_marks = ? WHERE id = ?",
-                (q_marks, ans["id"]),
+            db.test_answers.update_one(
+                {"_id": ans["_id"]},
+                {"$set": {"is_auto_evaluated": 0, "max_marks": q_marks}},
             )
 
     total_score = round(auto_score + manual_score, 2)
-    conn.execute(
-        """UPDATE test_attempts
-           SET auto_score = ?, manual_score = ?, total_score = ?, max_marks = ?
-           WHERE id = ?""",
-        (round(auto_score, 2), round(manual_score, 2), total_score, round(max_marks, 2), attempt_id),
+    db.test_attempts.update_one(
+        {"_id": att_oid},
+        {
+            "$set": {
+                "auto_score": round(auto_score, 2),
+                "manual_score": round(manual_score, 2),
+                "total_score": total_score,
+                "max_marks": round(max_marks, 2),
+            }
+        },
     )
     return {
         "auto_score": round(auto_score, 2),
@@ -649,54 +679,55 @@ def evaluate_attempt_auto(conn, test_row, attempt_row):
     }
 
 
-def finalize_attempt(conn, test_row, attempt_row, final_status=STATUS_SUBMITTED, reason="", answers_map=None):
+def finalize_attempt(db, test_row, attempt_row, final_status=STATUS_SUBMITTED, reason="", answers_map=None):
     """Save final answers, run auto-evaluation, and close out an exam attempt."""
+    from classroom_app.utils.mongo_helpers import to_object_id
+
+    test_oid = to_object_id(test_row.get("_id") or test_row.get("id"))
+    att_oid = to_object_id(attempt_row.get("_id") or attempt_row.get("id"))
+    stu_oid = to_object_id(attempt_row.get("student_id"))
+
     if answers_map and isinstance(answers_map, dict):
-        questions = conn.execute(
-            "SELECT * FROM test_questions WHERE test_id = ?",
-            (test_row["id"],),
-        ).fetchall()
-        q_by_id = {str(q["id"]): q for q in questions}
+        questions = list(db.test_questions.find({"test_id": test_oid}))
+        q_by_id = {str(q["_id"]): q for q in questions}
         for qid_key, payload in answers_map.items():
             q_row = q_by_id.get(str(qid_key))
             if q_row and isinstance(payload, dict):
-                save_answer_payload(conn, attempt_row["id"], test_row["id"], attempt_row["student_id"], q_row, payload)
+                save_answer_payload(db, att_oid, test_oid, stu_oid, q_row, payload)
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     rem = compute_attempt_remaining_seconds(test_row, attempt_row)
 
-    conn.execute(
-        """UPDATE test_attempts
-           SET status = ?,
-               ended_at = COALESCE(ended_at, ?),
-               time_remaining_seconds = ?,
-               termination_reason = CASE WHEN ? != '' THEN ? ELSE termination_reason END,
-               fullscreen_active = 0
-           WHERE id = ?""",
-        (final_status, now_str, rem, reason, reason, attempt_row["id"]),
-    )
+    update_fields = {
+        "status": final_status,
+        "ended_at": attempt_row.get("ended_at") or now_str,
+        "time_remaining_seconds": rem,
+        "fullscreen_active": 0,
+    }
+    if reason:
+        update_fields["termination_reason"] = reason
 
-    updated_attempt = conn.execute(
-        "SELECT * FROM test_attempts WHERE id = ?",
-        (attempt_row["id"],),
-    ).fetchone()
-    scores = evaluate_attempt_auto(conn, test_row, updated_attempt)
+    db.test_attempts.update_one({"_id": att_oid}, {"$set": update_fields})
+    updated_attempt = db.test_attempts.find_one({"_id": att_oid})
+    scores = evaluate_attempt_auto(db, test_row, updated_attempt)
     return scores
 
 
-def finalize_expired_attempt_if_needed(conn, test_row, attempt_row):
+def finalize_expired_attempt_if_needed(db, test_row, attempt_row):
     """Auto-submit an active attempt on the backend if duration or deadline expired."""
-    if not attempt_row or attempt_row["status"] != STATUS_ACTIVE:
+    from classroom_app.utils.mongo_helpers import to_object_id
+
+    if not attempt_row or attempt_row.get("status") != STATUS_ACTIVE:
         return attempt_row
     rem = compute_attempt_remaining_seconds(test_row, attempt_row)
     if rem <= 0:
         finalize_attempt(
-            conn,
+            db,
             test_row,
             attempt_row,
             final_status=STATUS_SUBMITTED,
             reason="Auto-submitted when time limit or deadline elapsed.",
         )
-        conn.commit()
-        return conn.execute("SELECT * FROM test_attempts WHERE id = ?", (attempt_row["id"],)).fetchone()
+        att_oid = to_object_id(attempt_row.get("_id") or attempt_row.get("id"))
+        return db.test_attempts.find_one({"_id": att_oid})
     return attempt_row
