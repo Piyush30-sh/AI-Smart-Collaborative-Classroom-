@@ -9,6 +9,7 @@ Production:   gunicorn --bind 0.0.0.0:$PORT app:app
 
 import os
 import socket
+import threading
 import webbrowser
 
 from dotenv import load_dotenv
@@ -37,13 +38,17 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 app = create_app()
 
-# Initialize MongoDB indexes when the module is imported if MONGO_URI is configured.
-if os.getenv("MONGO_URI"):
+# Initialize MongoDB indexes in a background thread so Gunicorn worker boot never blocks.
+def _init_indexes_async() -> None:
     try:
         with app.app_context():
             init_db()
     except Exception as exc:
         print(f"[MongoDB] Index initialization deferred: {exc}")
+
+
+if os.getenv("MONGO_URI"):
+    threading.Thread(target=_init_indexes_async, daemon=True).start()
 
 
 def _print_startup_banner(local_url: str, network_url: str | None) -> None:
