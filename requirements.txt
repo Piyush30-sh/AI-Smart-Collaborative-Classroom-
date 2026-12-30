@@ -1,5 +1,8 @@
 Flask>=3.0.3
 Flask-SocketIO>=5.3.6
+Flask-PyMongo>=2.3.0
+pymongo[srv]>=4.6.0
+python-dotenv>=1.0.1
 simple-websocket>=1.0.0
 Werkzeug>=3.0.3
 gunicorn>=22.0.0
