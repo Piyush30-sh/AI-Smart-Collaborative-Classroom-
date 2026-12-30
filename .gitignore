@@ -30,6 +30,10 @@ env/
 .env
 .env.local
 
+# Environment Variables
+.env
+.env.local
+
 # Databases & local user files
 *.db
 *.sqlite3
