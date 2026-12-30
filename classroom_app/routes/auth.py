@@ -1,22 +1,20 @@
 """Authentication, password reset, profile, settings, and timer layout routes."""
 
 import os
-import re
 import secrets
 import smtplib
+import sqlite3
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 
 from flask import flash, jsonify, redirect, render_template, request, session, url_for
-from pymongo.errors import DuplicateKeyError, PyMongoError
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 from classroom_app.auth_utils import login_required
 from classroom_app.config import resolve_upload_folder
-from classroom_app.database import get_db, now_str, safe_get
+from classroom_app.database import get_db, safe_get
 from classroom_app.router import Router
-from classroom_app.utils.mongo_helpers import serialize_doc, to_object_id
 
 router = Router("auth")
 
@@ -27,15 +25,16 @@ def save_timer_layout():
     """Persist timer widget layout state for the current user."""
     data = request.get_json(silent=True) or {}
     expanded = 1 if data.get("expanded") else 0
-    uid = to_object_id(session.get("user_id"))
-    if not uid:
-        return jsonify({"status": "error", "message": "Invalid user session"}), 401
-    db = get_db()
+    conn = get_db()
     try:
-        db.users.update_one({"_id": uid}, {"$set": {"timer_expanded": expanded}})
+        conn.execute("UPDATE users SET timer_expanded=? WHERE id=?", (expanded, session["user_id"]))
+        conn.commit()
         return jsonify({"status": "ok", "expanded": bool(expanded)})
-    except PyMongoError as e:
+    except sqlite3.Error as e:
+        conn.rollback()
         return jsonify({"status": "error", "message": str(e)}), 500
+    finally:
+        conn.close()
 
 
 @router.route("/login", methods=["GET", "POST"])
@@ -49,17 +48,18 @@ def login():
         email = request.form.get("email", "").strip()
         password = request.form.get("password", "")
 
-        db = get_db()
-        user = db.users.find_one(
-            {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}}
-        )
+        conn = get_db()
+        user = conn.execute(
+            "SELECT * FROM users WHERE lower(email) = lower(?)", (email,)
+        ).fetchone()
+        conn.close()
 
         if user and check_password_hash(user["password"], password):
             stored_type = safe_get(user, "user_type", "student").strip().lower()
-            session["user_id"] = str(user["_id"])
+            session["user_id"] = user["id"]
             session["user_name"] = user["name"]
             session["user_type"] = stored_type
-            session["user_avatar"] = user.get("avatar") or ""
+            session["user_avatar"] = (user["avatar"] if "avatar" in user.keys() else "") or ""
             flash(f"Welcome back, {user['name']}! 🎉", "success")
             if stored_type == "faculty":
                 return redirect(url_for("faculty_dashboard"))
@@ -87,45 +87,25 @@ def signup():
             flash("Password must be at least 6 characters.", "danger")
             return render_template("signup.html")
 
-        db = get_db()
-        existing = db.users.find_one(
-            {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
-            {"_id": 1},
-        )
-        if existing:
-            flash("Email already registered.", "danger")
-            return render_template("signup.html")
-
         hashed = generate_password_hash(password)
         try:
-            db.users.insert_one({
-                "name": name,
-                "email": email,
-                "password": hashed,
-                "user_type": user_type,
-                "daily_hours_allowed": 6.0,
-                "timer_focus": 25,
-                "timer_short": 5,
-                "timer_long": 15,
-                "timer_sessions_before_long": 4,
-                "timer_expanded": 0,
-                "class_name": "",
-                "age": None,
-                "avatar": "",
-                "receive_emails": 1,
-                "current_streak": 0,
-                "longest_streak": 0,
-                "last_activity_date": "",
-                "streak_broken_alert": 0,
-                "previous_streak": 0,
-                "notif_vclass": 1,
-                "notif_assignments_tests": 1,
-                "notif_streak": 1,
-                "created_at": now_str(),
-            })
+            conn = get_db()
+            conn.execute(
+                "INSERT INTO users (name, email, password, user_type) VALUES (?, ?, ?, ?)",
+                (name, email, hashed, user_type),
+            )
+            try:
+                conn.execute(
+                    "UPDATE users SET daily_hours_allowed = COALESCE(daily_hours_allowed, ?) WHERE email=?",
+                    (6.0, email),
+                )
+            except Exception:
+                pass
+            conn.commit()
+            conn.close()
             flash("Account created! Please log in.", "success")
             return redirect(url_for("login"))
-        except DuplicateKeyError:
+        except sqlite3.IntegrityError:
             flash("Email already registered.", "danger")
 
     return render_template("signup.html")
@@ -145,23 +125,18 @@ def forgot():
         if not email:
             flash("Enter your email.", "danger")
             return redirect(url_for("forgot"))
-        db = get_db()
-        user = db.users.find_one(
-            {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}},
-            {"email": 1, "name": 1},
-        )
+        conn = get_db()
+        user = conn.execute("SELECT id, email, name FROM users WHERE email=?", (email,)).fetchone()
         if not user:
+            conn.close()
             flash("If that email exists, a reset link has been sent.", "info")
             return redirect(url_for("login"))
 
         token = secrets.token_urlsafe(32)
         expires = (datetime.utcnow() + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
-        db.password_resets.insert_one({
-            "user_id": user["_id"],
-            "token": token,
-            "expires_at": expires,
-            "created_at": now_str(),
-        })
+        conn.execute("INSERT INTO password_resets (user_id, token, expires_at) VALUES (?,?,?)", (user["id"], token, expires))
+        conn.commit()
+        conn.close()
 
         reset_link = url_for("reset_password", token=token, _external=True)
 
@@ -194,15 +169,18 @@ def forgot():
 
 @router.route("/reset/<token>", methods=["GET", "POST"])
 def reset_password(token):
-    db = get_db()
-    row = db.password_resets.find_one({"token": token})
+    conn = get_db()
+    row = conn.execute("SELECT * FROM password_resets WHERE token=?", (token,)).fetchone()
     if not row:
+        conn.close()
         flash("Invalid or expired reset token.", "danger")
         return redirect(url_for("login"))
 
     expires = datetime.strptime(row["expires_at"], "%Y-%m-%d %H:%M:%S")
     if datetime.utcnow() > expires:
-        db.password_resets.delete_one({"_id": row["_id"]})
+        conn.execute("DELETE FROM password_resets WHERE id=?", (row["id"],))
+        conn.commit()
+        conn.close()
         flash("Reset token expired.", "danger")
         return redirect(url_for("forgot"))
 
@@ -210,27 +188,30 @@ def reset_password(token):
         new = request.form.get("new_password", "")
         confirm = request.form.get("confirm_password", "")
         if not new or len(new) < 6:
+            conn.close()
             flash("Password must be at least 6 characters.", "danger")
             return redirect(url_for("reset_password", token=token))
         if new != confirm:
+            conn.close()
             flash("Passwords do not match.", "danger")
             return redirect(url_for("reset_password", token=token))
 
-        db.users.update_one({"_id": row["user_id"]}, {"$set": {"password": generate_password_hash(new)}})
-        db.password_resets.delete_one({"_id": row["_id"]})
+        conn.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(new), row["user_id"]))
+        conn.execute("DELETE FROM password_resets WHERE id=?", (row["id"],))
+        conn.commit()
+        conn.close()
         flash("Password updated. Please log in.", "success")
         return redirect(url_for("login"))
 
+    conn.close()
     return render_template("reset_password.html")
 
 
 @router.route("/profile", methods=["GET", "POST"])
 @login_required
 def profile():
-    uid = to_object_id(session.get("user_id"))
-    if not uid:
-        return redirect(url_for("login"))
-    db = get_db()
+    uid = session["user_id"]
+    conn = get_db()
 
     if request.method == "POST":
         action = request.form.get("action", "")
@@ -260,21 +241,23 @@ def profile():
                 avatar_file.save(avatar_path)
 
             if not name:
+                conn.close()
                 flash("Name cannot be empty.", "danger")
                 return redirect(url_for("profile"))
 
-            update_doc = {
-                "name": name,
-                "class_name": class_name,
-                "age": age_val,
-                "receive_emails": receive_emails,
-                "daily_hours_allowed": daily_hours_val,
-            }
             if avatar_filename:
-                update_doc["avatar"] = avatar_filename
+                conn.execute(
+                    "UPDATE users SET name=?, class_name=?, age=?, avatar=?, receive_emails=?, daily_hours_allowed=? WHERE id=?",
+                    (name, class_name, age_val, avatar_filename, receive_emails, daily_hours_val, uid),
+                )
                 session["user_avatar"] = avatar_filename
-
-            db.users.update_one({"_id": uid}, {"$set": update_doc})
+            else:
+                conn.execute(
+                    "UPDATE users SET name=?, class_name=?, age=?, receive_emails=?, daily_hours_allowed=? WHERE id=?",
+                    (name, class_name, age_val, receive_emails, daily_hours_val, uid),
+                )
+            conn.commit()
+            conn.close()
             session["user_name"] = name
             flash("Profile updated.", "success")
             return redirect(url_for("profile"))
@@ -284,24 +267,30 @@ def profile():
             new = request.form.get("new_password", "")
             confirm = request.form.get("confirm_password", "")
             if not new or len(new) < 6:
+                conn.close()
                 flash("New password must be at least 6 characters.", "danger")
                 return redirect(url_for("profile"))
             if new != confirm:
+                conn.close()
                 flash("New password and confirmation do not match.", "danger")
                 return redirect(url_for("profile"))
 
-            user = db.users.find_one({"_id": uid}, {"password": 1})
+            user = conn.execute("SELECT password FROM users WHERE id=?", (uid,)).fetchone()
             if not user or not check_password_hash(user["password"], current):
+                conn.close()
                 flash("Current password is incorrect.", "danger")
                 return redirect(url_for("profile"))
 
-            db.users.update_one({"_id": uid}, {"$set": {"password": generate_password_hash(new)}})
+            conn.execute("UPDATE users SET password=? WHERE id=?", (generate_password_hash(new), uid))
+            conn.commit()
+            conn.close()
             flash("Password changed.", "success")
             return redirect(url_for("profile"))
 
-    row = db.users.find_one(
-        {"_id": uid},
-        {"name": 1, "email": 1, "class_name": 1, "age": 1, "avatar": 1, "receive_emails": 1, "daily_hours_allowed": 1},
-    )
-    user = serialize_doc(row) if row else {}
+    row = conn.execute(
+        "SELECT id, name, email, class_name, age, avatar, receive_emails, daily_hours_allowed FROM users WHERE id=?",
+        (uid,),
+    ).fetchone()
+    conn.close()
+    user = dict(row) if row else {}
     return render_template("profile.html", user=user)

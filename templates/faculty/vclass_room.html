@@ -291,9 +291,9 @@
 <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 <script src="{{ url_for('static', filename='js/vclass_webrtc.js') }}"></script>
 <script id="vclassRoomConfig" type="application/json">{{ {
-  "sessionId": vclass.id|string,
+  "sessionId": vclass.id|int,
   "role": "faculty",
-  "userId": session.get("user_id", "")|string,
+  "userId": session.get("user_id", 0)|int,
   "roomName": vclass.room_name,
   "userName": user_name,
   "userEmail": user_email,

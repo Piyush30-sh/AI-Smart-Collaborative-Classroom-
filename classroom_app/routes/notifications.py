@@ -1,11 +1,10 @@
 """Real-time notifications and study reminders API routes."""
 
-import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from flask import jsonify, request, session, url_for
 
 from classroom_app.auth_utils import login_required
-from classroom_app.database import get_db, now_str
+from classroom_app.database import get_db
 from classroom_app.router import Router
 from classroom_app.services.test_service import (
     TEST_STATUS_ACTIVE,
@@ -14,7 +13,6 @@ from classroom_app.services.test_service import (
     TEST_STATUS_TERMINATED,
     fetch_student_tests_for_user,
 )
-from classroom_app.utils.mongo_helpers import to_object_id
 
 router = Router("notifications")
 
@@ -22,36 +20,29 @@ router = Router("notifications")
 @router.route("/api/reminders")
 @login_required
 def api_reminders():
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     today = date.today()
     today_str = today.strftime("%Y-%m-%d")
-    limit_str = (today + timedelta(days=3)).strftime("%Y-%m-%d")
-    db = get_db()
+    conn = get_db()
 
-    tasks_due = list(
-        db.tasks.find(
-            {
-                "user_id": uid,
-                "status": "Pending",
-                "deadline": {"$gte": today_str, "$lte": limit_str},
-            },
-            {"task_name": 1, "subject": 1, "deadline": 1},
-        ).sort("deadline", 1)
-    )
+    tasks_due = conn.execute(
+        """SELECT task_name, subject, deadline FROM tasks
+           WHERE user_id=? AND status='Pending'
+           AND deadline >= ? AND deadline <= date(?, '+3 days')
+           ORDER BY deadline""",
+        (uid, today_str, today_str),
+    ).fetchall()
 
-    sessions_today = list(
-        db.schedules.find(
-            {"user_id": uid, "date": today_str, "completed": {"$in": [0, False, None]}},
-            {"subject": 1, "study_hours": 1},
-        )
-    )
+    sessions_today = conn.execute(
+        "SELECT subject, study_hours FROM schedules WHERE user_id=? AND date=? AND completed=0",
+        (uid, today_str),
+    ).fetchall()
+
+    conn.close()
 
     msgs = []
     for t in tasks_due:
-        try:
-            days_left = (datetime.strptime(str(t["deadline"])[:10], "%Y-%m-%d").date() - today).days
-        except Exception:
-            continue
+        days_left = (datetime.strptime(t["deadline"], "%Y-%m-%d").date() - today).days
         if days_left == 0:
             msgs.append(f"⚠️ Due TODAY: {t['task_name']} ({t['subject']})")
         elif days_left == 1:
@@ -68,176 +59,174 @@ def api_reminders():
 @router.route("/api/notifications")
 @login_required
 def api_notifications():
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     user_type = session.get("user_type", "student")
-    db = get_db()
+    conn = get_db()
     notifications = []
 
     today = date.today()
     today_str = today.strftime("%Y-%m-%d")
-    limit_str = (today + timedelta(days=3)).strftime("%Y-%m-%d")
 
     try:
-        pref_row = db.users.find_one(
-            {"_id": uid},
-            {"notif_vclass": 1, "notif_assignments_tests": 1, "notif_streak": 1},
-        )
-        notif_vclass_on = bool(int(pref_row.get("notif_vclass", 1))) if pref_row else True
-        notif_assign_test_on = bool(int(pref_row.get("notif_assignments_tests", 1))) if pref_row else True
+        pref_row = conn.execute(
+            "SELECT COALESCE(notif_vclass, 1) AS nv, COALESCE(notif_assignments_tests, 1) AS na, COALESCE(notif_streak, 1) AS ns FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        notif_vclass_on = bool(int(pref_row["nv"])) if pref_row else True
+        notif_assign_test_on = bool(int(pref_row["na"])) if pref_row else True
     except Exception:
         notif_vclass_on = True
         notif_assign_test_on = True
 
     try:
         if user_type == "faculty":
-            fac_classes = list(db.classrooms.find({"faculty_id": uid}, {"class_name": 1}))
-            c_map = {c["_id"]: c.get("class_name", "") for c in fac_classes}
-            c_ids = list(c_map.keys())
+            recent_subs = conn.execute(
+                """SELECT sub.id, sub.submitted_at, sub.file_name, u.name as student_name,
+                          ca.task_name, c.class_name, c.id as class_id
+                   FROM classroom_submissions sub
+                   JOIN users u ON sub.student_id = u.id
+                   JOIN classroom_assignments ca ON sub.assignment_id = ca.id
+                   JOIN classrooms c ON sub.classroom_id = c.id
+                   WHERE c.faculty_id = ?
+                   ORDER BY sub.id DESC LIMIT 6""",
+                (uid,),
+            ).fetchall()
+            for s in recent_subs:
+                notifications.append({
+                    "id": f"sub-{s['id']}",
+                    "type": "submission",
+                    "icon": "fas fa-file-circle-check text-success",
+                    "title": f"Task Submitted • {s['class_name']}",
+                    "text": f"{s['student_name']} submitted work for \"{s['task_name']}\"",
+                    "time": s["submitted_at"] if s["submitted_at"] else "Recently",
+                    "url": url_for("classrooms", class_id=s["class_id"], tab="tab-tasks"),
+                })
 
-            if c_ids:
-                recent_subs = list(
-                    db.classroom_submissions.find({"classroom_id": {"$in": c_ids}}).sort("_id", -1).limit(6)
-                )
-                s_uids = list({s["student_id"] for s in recent_subs if s.get("student_id")})
-                a_ids = list({s["assignment_id"] for s in recent_subs if s.get("assignment_id")})
-                u_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": s_uids}}, {"name": 1})} if s_uids else {}
-                a_map = {a["_id"]: a.get("task_name", "") for a in db.classroom_assignments.find({"_id": {"$in": a_ids}}, {"task_name": 1})} if a_ids else {}
-                for s in recent_subs:
-                    cname = c_map.get(s.get("classroom_id"), "")
-                    sname = u_map.get(s.get("student_id"), "")
-                    tname = a_map.get(s.get("assignment_id"), "")
-                    notifications.append({
-                        "id": f"sub-{s['_id']}",
-                        "type": "submission",
-                        "icon": "fas fa-file-circle-check text-success",
-                        "title": f"Task Submitted • {cname}",
-                        "text": f'{sname} submitted work for "{tname}"',
-                        "time": s.get("submitted_at") or "Recently",
-                        "url": url_for("classrooms", class_id=str(s["classroom_id"]), tab="tab-tasks"),
-                    })
+            recent_joins = conn.execute(
+                """SELECT cm.id as member_id, u.name as student_name, c.class_name, c.id as class_id, cm.joined_at
+                   FROM classroom_members cm
+                   JOIN users u ON cm.student_id = u.id
+                   JOIN classrooms c ON cm.classroom_id = c.id
+                   WHERE c.faculty_id = ?
+                   ORDER BY cm.id DESC LIMIT 5""",
+                (uid,),
+            ).fetchall()
+            for j in recent_joins:
+                notifications.append({
+                    "id": f"join-{j['member_id']}",
+                    "type": "enrollment",
+                    "icon": "fas fa-user-plus text-success",
+                    "title": f"New Student Joined • {j['class_name']}",
+                    "text": f"{j['student_name']} joined {j['class_name']}",
+                    "time": j["joined_at"] if j["joined_at"] else "Recently",
+                    "url": url_for("classrooms", class_id=j["class_id"], tab="tab-students"),
+                })
 
-                recent_joins = list(
-                    db.classroom_members.find({"classroom_id": {"$in": c_ids}}).sort("_id", -1).limit(5)
-                )
-                j_uids = list({j["student_id"] for j in recent_joins if j.get("student_id")})
-                ju_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": j_uids}}, {"name": 1})} if j_uids else {}
-                for j in recent_joins:
-                    cname = c_map.get(j.get("classroom_id"), "")
-                    sname = ju_map.get(j.get("student_id"), "")
-                    notifications.append({
-                        "id": f"join-{j['_id']}",
-                        "type": "enrollment",
-                        "icon": "fas fa-user-plus text-success",
-                        "title": f"New Student Joined • {cname}",
-                        "text": f"{sname} joined {cname}",
-                        "time": j.get("joined_at") or "Recently",
-                        "url": url_for("classrooms", class_id=str(j["classroom_id"]), tab="tab-students"),
-                    })
+            recent_msgs = conn.execute(
+                """SELECT m.id, m.message, m.created_at, m.sender_id, u.name as sender_name, c.class_name, c.id as class_id
+                   FROM classroom_messages m
+                   JOIN users u ON m.sender_id = u.id
+                   JOIN classrooms c ON m.classroom_id = c.id
+                   WHERE c.faculty_id = ? AND m.sender_id != ? AND COALESCE(m.is_announcement, 0) = 0
+                   ORDER BY m.id DESC LIMIT 6""",
+                (uid, uid),
+            ).fetchall()
+            for m in recent_msgs:
+                notifications.append({
+                    "id": f"msg-{m['id']}",
+                    "type": "message",
+                    "icon": "fas fa-comment-dots text-primary",
+                    "title": f"Message from {m['sender_name']} • {m['class_name']}",
+                    "text": m["message"][:80] + ("..." if len(m["message"]) > 80 else ""),
+                    "time": m["created_at"],
+                    "url": url_for(
+                        "students",
+                        student_id=m["sender_id"],
+                        classroom_id=m["class_id"],
+                        student_name=m["sender_name"],
+                        class_name=m["class_name"],
+                    ),
+                })
 
-                recent_msgs = list(
-                    db.classroom_messages.find({
-                        "classroom_id": {"$in": c_ids},
-                        "sender_id": {"$ne": uid},
-                        "is_announcement": {"$in": [0, None, False]},
-                    }).sort("_id", -1).limit(6)
-                )
-                m_uids = list({m["sender_id"] for m in recent_msgs if m.get("sender_id")})
-                mu_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": m_uids}}, {"name": 1})} if m_uids else {}
-                for m in recent_msgs:
-                    cname = c_map.get(m.get("classroom_id"), "")
-                    sname = mu_map.get(m.get("sender_id"), "")
-                    msg_txt = m.get("message", "")
-                    notifications.append({
-                        "id": f"msg-{m['_id']}",
-                        "type": "message",
-                        "icon": "fas fa-comment-dots text-primary",
-                        "title": f"Message from {sname} • {cname}",
-                        "text": msg_txt[:80] + ("..." if len(msg_txt) > 80 else ""),
-                        "time": m.get("created_at", ""),
-                        "url": url_for(
-                            "students",
-                            student_id=str(m["sender_id"]),
-                            classroom_id=str(m["classroom_id"]),
-                            student_name=sname,
-                            class_name=cname,
-                        ),
-                    })
+            recent_quiz_subs = conn.execute(
+                """SELECT qs.id, qs.quiz_id, qs.student_name, qs.score, qs.correct_answers, qs.total_questions,
+                          qs.submitted_at, q.title as quiz_title, c.class_name
+                   FROM quiz_submissions qs
+                   JOIN quizzes q ON qs.quiz_id = q.id
+                   LEFT JOIN classrooms c ON q.classroom_id = c.id
+                   WHERE q.faculty_id = ?
+                   ORDER BY qs.id DESC LIMIT 6""",
+                (uid,),
+            ).fetchall()
+            for qsub in recent_quiz_subs:
+                target_class = f" • {qsub['class_name']}" if qsub["class_name"] else ""
+                notifications.append({
+                    "id": f"quizsub-{qsub['id']}",
+                    "type": "quiz_result",
+                    "icon": "fas fa-square-poll-vertical text-purple",
+                    "title": f"Quiz Completed: {qsub['quiz_title']}{target_class}",
+                    "text": f"{qsub['student_name']} scored {qsub['score']}% ({qsub['correct_answers']}/{qsub['total_questions']})",
+                    "time": qsub["submitted_at"] if qsub["submitted_at"] else "Recently",
+                    "url": url_for("quiz") + f"?view_quiz={qsub['quiz_id']}",
+                })
 
-            fac_quizzes = {q["_id"]: q for q in db.quizzes.find({"faculty_id": uid}, {"title": 1, "classroom_id": 1})}
-            if fac_quizzes:
-                recent_qsubs = list(
-                    db.quiz_submissions.find({"quiz_id": {"$in": list(fac_quizzes.keys())}}).sort("_id", -1).limit(6)
-                )
-                for qsub in recent_qsubs:
-                    q = fac_quizzes.get(qsub.get("quiz_id"), {})
-                    cname = c_map.get(q.get("classroom_id"), "")
-                    target_class = f" • {cname}" if cname else ""
-                    notifications.append({
-                        "id": f"quizsub-{qsub['_id']}",
-                        "type": "quiz_result",
-                        "icon": "fas fa-square-poll-vertical text-purple",
-                        "title": f"Quiz Completed: {q.get('title', '')}{target_class}",
-                        "text": f"{qsub.get('student_name', '')} scored {qsub.get('score', 0)}% ({qsub.get('correct_answers', 0)}/{qsub.get('total_questions', 0)})",
-                        "time": qsub.get("submitted_at") or "Recently",
-                        "url": url_for("quiz") + f"?view_quiz={qsub.get('quiz_id')}",
-                    })
-
-            fac_tests = {t["_id"]: t for t in db.tests.find({"faculty_id": uid}, {"title": 1})}
-            if fac_tests:
-                recent_test_events = list(
-                    db.test_attempts.find({
-                        "test_id": {"$in": list(fac_tests.keys())},
-                        "status": {"$in": [TEST_STATUS_TERMINATED, TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED]},
-                    }).sort("_id", -1).limit(6)
-                )
-                te_uids = list({te["student_id"] for te in recent_test_events if te.get("student_id")})
-                te_umap = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": te_uids}}, {"name": 1})} if te_uids else {}
-                for te in recent_test_events:
-                    is_term = te.get("status") == TEST_STATUS_TERMINATED
-                    t_title = fac_tests.get(te.get("test_id"), {}).get("title", "")
-                    sname = te_umap.get(te.get("student_id"), "")
-                    notifications.append({
-                        "id": f"testatt-{te['_id']}-{1 if is_term else 0}",
-                        "type": "proctoring_alert" if is_term else "test_submission",
-                        "icon": "fas fa-triangle-exclamation text-danger" if is_term else "fas fa-file-signature text-primary",
-                        "title": f"{'Exam Terminated' if is_term else 'Test Submitted'}: {t_title}",
-                        "text": (
-                            f"{sname} reached {te.get('warning_count', 0)}/{te.get('max_warnings', 5)} warnings ({te.get('termination_reason') or 'Max warnings'})."
-                            if is_term
-                            else f"{sname} submitted ({te.get('total_score', 0)}/{te.get('max_marks', 0)} auto-scored, warnings: {te.get('warning_count', 0)}/{te.get('max_warnings', 5)})."
-                        ),
-                        "time": te.get("ended_at") or "Recently",
-                        "url": url_for("faculty_test_manage", test_id=str(te["test_id"]), tab="proctoring" if is_term else "submissions"),
-                    })
+            recent_test_events = conn.execute(
+                """SELECT a.id, a.test_id, a.status, a.warning_count, a.max_warnings,
+                          a.termination_reason, a.ended_at, a.total_score, a.max_marks,
+                          u.name AS student_name, t.title AS test_title
+                   FROM test_attempts a
+                   JOIN tests t ON t.id = a.test_id
+                   JOIN users u ON u.id = a.student_id
+                   WHERE t.faculty_id = ?
+                     AND a.status IN (?, ?, ?)
+                   ORDER BY a.id DESC LIMIT 6""",
+                (uid, TEST_STATUS_TERMINATED, TEST_STATUS_SUBMITTED, TEST_STATUS_EVALUATED),
+            ).fetchall()
+            for te in recent_test_events:
+                is_term = te["status"] == TEST_STATUS_TERMINATED
+                notifications.append({
+                    "id": f"testatt-{te['id']}-{1 if is_term else 0}",
+                    "type": "proctoring_alert" if is_term else "test_submission",
+                    "icon": "fas fa-triangle-exclamation text-danger" if is_term else "fas fa-file-signature text-primary",
+                    "title": f"{'Exam Terminated' if is_term else 'Test Submitted'}: {te['test_title']}",
+                    "text": (
+                        f"{te['student_name']} reached {te['warning_count']}/{te['max_warnings']} warnings ({te['termination_reason'] or 'Max warnings'})."
+                        if is_term
+                        else f"{te['student_name']} submitted ({te['total_score']}/{te['max_marks']} auto-scored, warnings: {te['warning_count']}/{te['max_warnings']})."
+                    ),
+                    "time": te["ended_at"] or "Recently",
+                    "url": url_for("faculty_test_manage", test_id=te["test_id"], tab="proctoring" if is_term else "submissions"),
+                })
 
         else:
+            # -2. Live V-Class notifications from notifications table
             if notif_vclass_on:
                 try:
-                    vclass_notifs = list(
-                        db.notifications.find({"user_id": uid, "notif_type": "vclass", "is_read": 0}).sort("_id", -1).limit(5)
-                    )
-                    ref_ids = [vn["reference_id"] for vn in vclass_notifs if vn.get("reference_id")]
-                    live_vs = {
-                        vs["_id"]
-                        for vs in db.vclass_sessions.find({"_id": {"$in": ref_ids}, "is_live": 1}, {"_id": 1})
-                    } if ref_ids else set()
+                    vclass_notifs = conn.execute(
+                        """SELECT n.id, n.title, n.message, n.link_url, n.created_at, vs.is_live
+                           FROM notifications n
+                           JOIN vclass_sessions vs ON vs.id = n.reference_id
+                           WHERE n.user_id = ? AND n.notif_type = 'vclass' AND n.is_read = 0
+                             AND vs.is_live = 1
+                           ORDER BY n.id DESC LIMIT 5""",
+                        (uid,),
+                    ).fetchall()
                     for vn in vclass_notifs:
-                        if vn.get("reference_id") in live_vs:
-                            notifications.append({
-                                "id": f"vclassnotif-{vn['_id']}",
-                                "type": "vclass",
-                                "icon": "fas fa-video text-danger",
-                                "title": vn.get("title", ""),
-                                "text": vn.get("message", ""),
-                                "time": vn.get("created_at") or "Live Now",
-                                "url": vn.get("link_url") or url_for("vclass_hub"),
-                            })
+                        notifications.append({
+                            "id": f"vclassnotif-{vn['id']}",
+                            "type": "vclass",
+                            "icon": "fas fa-video text-danger",
+                            "title": vn["title"],
+                            "text": vn["message"],
+                            "time": vn["created_at"] or "Live Now",
+                            "url": vn["link_url"] or url_for("vclass_hub"),
+                        })
                 except Exception:
                     pass
 
             if notif_assign_test_on:
                 try:
-                    st_tests = fetch_student_tests_for_user(db, uid)
+                    st_tests = fetch_student_tests_for_user(conn, uid)
                     for st in st_tests[:4]:
                         if st["resolved_status"] == TEST_STATUS_ACTIVE:
                             notifications.append({
@@ -263,145 +252,143 @@ def api_notifications():
                 except Exception:
                     pass
 
-            my_cids = [m["classroom_id"] for m in db.classroom_members.find({"student_id": uid}, {"classroom_id": 1})]
-            my_classes = {c["_id"]: c for c in db.classrooms.find({"_id": {"$in": my_cids}})} if my_cids else {}
-
-            if notif_assign_test_on:
-                submitted_qids = {
-                    qs["quiz_id"]
-                    for qs in db.quiz_submissions.find({"student_id": uid}, {"quiz_id": 1})
-                    if qs.get("quiz_id")
-                }
-                q_query = {
-                    "status": "active",
-                    "$or": [{"classroom_id": None}, *([{"classroom_id": {"$in": my_cids}}] if my_cids else [])],
-                    **({"_id": {"$nin": list(submitted_qids)}} if submitted_qids else {}),
-                }
-                active_quizzes = list(db.quizzes.find(q_query).sort("_id", -1).limit(4))
-                qf_ids = list({aq["faculty_id"] for aq in active_quizzes if aq.get("faculty_id")})
-                qf_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": qf_ids}}, {"name": 1})} if qf_ids else {}
-                for aq in active_quizzes:
-                    try:
-                        q_count = len(json.loads(aq.get("quiz_data") or "[]"))
-                    except Exception:
-                        q_count = 0
-                    cname = my_classes.get(aq.get("classroom_id"), {}).get("class_name", "")
-                    dur_txt = f"{aq['duration_minutes']}m • " if aq.get("duration_minutes") else ""
-                    class_txt = f" • {cname}" if cname else ""
-                    notifications.append({
-                        "id": f"livequiz-{aq['_id']}",
-                        "type": "quiz",
-                        "icon": "fas fa-bolt text-warning",
-                        "title": f"Live Quiz: {aq.get('title', '')}{class_txt}",
-                        "text": f"Professor {qf_map.get(aq.get('faculty_id'), '')} started a live quiz ({dur_txt}{q_count} questions). Click to attempt now!",
-                        "time": aq.get("started_at") or aq.get("created_at") or "Now Active",
-                        "url": url_for("quiz_take", quiz_id=str(aq["_id"])),
-                    })
-
-            announcements = list(
-                db.classroom_messages.find({"student_id": uid, "sender_id": {"$ne": uid}}).sort("_id", -1).limit(6)
-            )
-            ann_uids = list({a["sender_id"] for a in announcements if a.get("sender_id")})
-            ann_umap = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": ann_uids}}, {"name": 1})} if ann_uids else {}
-            for a in announcements:
-                is_ann = int(a.get("is_announcement") or 0) == 1
-                cname = my_classes.get(a.get("classroom_id"), {}).get("class_name", "")
-                fname = ann_umap.get(a.get("sender_id"), "")
-                msg_txt = a.get("message", "")
+            active_quizzes = conn.execute(
+                """SELECT q.id, q.title, q.subject, q.duration_minutes, q.started_at, q.created_at,
+                          c.class_name, u.name as faculty_name,
+                          (SELECT COUNT(*) FROM json_each(q.quiz_data)) as question_count
+                   FROM quizzes q
+                   JOIN users u ON q.faculty_id = u.id
+                   LEFT JOIN classrooms c ON q.classroom_id = c.id
+                   WHERE q.status = 'active'
+                     AND (
+                         q.classroom_id IS NULL OR q.classroom_id IN (
+                             SELECT classroom_id FROM classroom_members WHERE student_id = ?
+                         )
+                     )
+                     AND NOT EXISTS (
+                         SELECT 1 FROM quiz_submissions qs WHERE qs.quiz_id = q.id AND qs.student_id = ?
+                     )
+                   ORDER BY q.id DESC LIMIT 4""",
+                (uid, uid),
+            ).fetchall() if notif_assign_test_on else []
+            for aq in active_quizzes:
+                target_title = f"Live Quiz: {aq['title']}"
+                dur_txt = f"{aq['duration_minutes']}m • " if aq["duration_minutes"] else ""
+                class_txt = f" • {aq['class_name']}" if aq["class_name"] else ""
                 notifications.append({
-                    "id": f"{'ann' if is_ann else 'msg'}-{a['_id']}",
-                    "type": "announcement" if is_ann else "message",
-                    "icon": "fas fa-bullhorn text-warning" if is_ann else "fas fa-comment-dots text-primary",
-                    "title": f"{'Announcement' if is_ann else 'Message'} from {fname} • {cname}",
-                    "text": msg_txt[:80] + ("..." if len(msg_txt) > 80 else ""),
-                    "time": a.get("created_at", ""),
-                    "url": url_for("classrooms", class_id=str(a["classroom_id"]), tab="tab-student-comms"),
+                    "id": f"livequiz-{aq['id']}",
+                    "type": "quiz",
+                    "icon": "fas fa-bolt text-warning",
+                    "title": f"{target_title}{class_txt}",
+                    "text": f"Professor {aq['faculty_name']} started a live quiz ({dur_txt}{aq['question_count']} questions). Click to attempt now!",
+                    "time": aq["started_at"] if aq["started_at"] else (aq["created_at"] or "Now Active"),
+                    "url": url_for("quiz_take", quiz_id=aq["id"]),
                 })
 
-            if notif_assign_test_on:
-                recent_tasks = list(
-                    db.classroom_assignments.find({"student_id": uid}).sort("_id", -1).limit(6)
-                )
-                rt_fids = list({t["faculty_id"] for t in recent_tasks if t.get("faculty_id")})
-                rt_fmap = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": rt_fids}}, {"name": 1})} if rt_fids else {}
-                for t in recent_tasks:
-                    cname = my_classes.get(t.get("classroom_id"), {}).get("class_name", "")
-                    fname = rt_fmap.get(t.get("faculty_id"), "")
-                    notifications.append({
-                        "id": f"cassign-{t['_id']}",
-                        "type": "assignment",
-                        "icon": "fas fa-clipboard-list text-primary",
-                        "title": f"New Task Assigned • {cname}",
-                        "text": f'"{t.get("task_name", "")}" ({t.get("subject", "")}) assigned by {fname}. Due: {t.get("deadline", "")}',
-                        "time": t.get("created_at") or "Recently",
-                        "url": url_for("classrooms", class_id=str(t["classroom_id"]), tab="tab-student-tasks"),
-                    })
+            announcements = conn.execute(
+                """SELECT m.id, m.message, m.created_at, COALESCE(m.is_announcement, 0) AS is_announcement,
+                          u.name as faculty_name, c.class_name, c.id as class_id
+                   FROM classroom_messages m
+                   JOIN users u ON m.sender_id = u.id
+                   JOIN classrooms c ON m.classroom_id = c.id
+                   WHERE m.student_id = ? AND m.sender_id != ?
+                   ORDER BY m.id DESC LIMIT 6""",
+                (uid, uid),
+            ).fetchall()
+            for a in announcements:
+                is_ann = int(a["is_announcement"] or 0) == 1
+                notifications.append({
+                    "id": f"{'ann' if is_ann else 'msg'}-{a['id']}",
+                    "type": "announcement" if is_ann else "message",
+                    "icon": "fas fa-bullhorn text-warning" if is_ann else "fas fa-comment-dots text-primary",
+                    "title": f"{'Announcement' if is_ann else 'Message'} from {a['faculty_name']} • {a['class_name']}",
+                    "text": a["message"][:80] + ("..." if len(a["message"]) > 80 else ""),
+                    "time": a["created_at"],
+                    "url": url_for("classrooms", class_id=a["class_id"], tab="tab-student-comms"),
+                })
 
-            if my_cids:
-                viewed_rids = {
-                    rv["resource_id"]
-                    for rv in db.resource_views.find({"student_id": uid}, {"resource_id": 1})
-                    if rv.get("resource_id")
-                }
-                res_query = {
-                    "classroom_id": {"$in": my_cids},
-                    **({"_id": {"$nin": list(viewed_rids)}} if viewed_rids else {}),
-                }
-                recent_res = list(db.classroom_resources.find(res_query).sort("_id", -1).limit(6))
-                up_ids = list({r["uploader_id"] for r in recent_res if r.get("uploader_id")})
-                up_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": up_ids}}, {"name": 1})} if up_ids else {}
-                for res_item in recent_res:
-                    cname = my_classes.get(res_item.get("classroom_id"), {}).get("class_name", "")
-                    notifications.append({
-                        "id": f"res-{res_item['_id']}",
-                        "type": "resource",
-                        "icon": "fas fa-folder-open text-info",
-                        "title": f"New Study Material • {cname}",
-                        "text": f"{res_item.get('title', '')} ({str(res_item.get('resource_type', 'file')).upper()}) shared by {up_map.get(res_item.get('uploader_id'), '')}",
-                        "time": res_item.get("created_at", ""),
-                        "url": url_for("classrooms", class_id=str(res_item["classroom_id"]), tab="tab-student-materials"),
-                    })
+            recent_tasks = conn.execute(
+                """SELECT ca.id, ca.task_name, ca.subject, ca.deadline, ca.created_at,
+                          c.class_name, c.id as class_id, u.name as faculty_name
+                   FROM classroom_assignments ca
+                   JOIN classrooms c ON ca.classroom_id = c.id
+                   JOIN users u ON c.faculty_id = u.id
+                   WHERE ca.student_id = ?
+                   ORDER BY ca.id DESC LIMIT 6""",
+                (uid,),
+            ).fetchall() if notif_assign_test_on else []
+            for t in recent_tasks:
+                notifications.append({
+                    "id": f"cassign-{t['id']}",
+                    "type": "assignment",
+                    "icon": "fas fa-clipboard-list text-primary",
+                    "title": f"New Task Assigned • {t['class_name']}",
+                    "text": f"\"{t['task_name']}\" ({t['subject']}) assigned by {t['faculty_name']}. Due: {t['deadline']}",
+                    "time": t["created_at"] if t["created_at"] else "Recently",
+                    "url": url_for("classrooms", class_id=t["class_id"], tab="tab-student-tasks"),
+                })
 
-            recent_graded = list(
-                db.classroom_submissions.find({
-                    "student_id": uid,
-                    "$or": [{"grade": {"$nin": ["", None]}}, {"feedback": {"$nin": ["", None]}}],
-                }).sort("_id", -1).limit(4)
-            )
-            if recent_graded:
-                ga_ids = [g["assignment_id"] for g in recent_graded if g.get("assignment_id")]
-                ga_map = {a["_id"]: a for a in db.classroom_assignments.find({"_id": {"$in": ga_ids}}, {"task_name": 1, "faculty_id": 1})}
-                gf_ids = list({a["faculty_id"] for a in ga_map.values() if a.get("faculty_id")})
-                gf_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": gf_ids}}, {"name": 1})} if gf_ids else {}
-                for g in recent_graded:
-                    ca = ga_map.get(g.get("assignment_id"), {})
-                    cname = my_classes.get(g.get("classroom_id"), {}).get("class_name", "")
-                    fname = gf_map.get(ca.get("faculty_id"), "")
-                    grade_txt = f"Grade: {g['grade']}" if g.get("grade") else "Reviewed"
-                    notifications.append({
-                        "id": f"grade-{g['_id']}",
-                        "type": "grade",
-                        "icon": "fas fa-award text-warning",
-                        "title": f"Assignment Graded • {cname}",
-                        "text": f'"{ca.get("task_name", "")}" evaluated by {fname}. {grade_txt}',
-                        "time": g.get("graded_at") or "Recently",
-                        "url": url_for("classrooms", class_id=str(g["classroom_id"]), tab="tab-student-tasks"),
-                    })
+            recent_res = conn.execute(
+                """SELECT r.id, r.title, r.resource_type, r.created_at, c.class_name, c.id as class_id, u.name as uploader_name
+                   FROM classroom_resources r
+                   JOIN classrooms c ON r.classroom_id = c.id
+                   JOIN classroom_members cm ON cm.classroom_id = c.id
+                   JOIN users u ON u.id = r.uploader_id
+                   WHERE cm.student_id = ?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM resource_views rv
+                         WHERE rv.resource_id = r.id AND rv.student_id = ?
+                     )
+                   ORDER BY r.id DESC LIMIT 6""",
+                (uid, uid),
+            ).fetchall()
+            for res_item in recent_res:
+                notifications.append({
+                    "id": f"res-{res_item['id']}",
+                    "type": "resource",
+                    "icon": "fas fa-folder-open text-info",
+                    "title": f"New Study Material • {res_item['class_name']}",
+                    "text": f"{res_item['title']} ({res_item['resource_type'].upper()}) shared by {res_item['uploader_name']}",
+                    "time": res_item["created_at"],
+                    "url": url_for("classrooms", class_id=res_item["class_id"], tab="tab-student-materials"),
+                })
 
-            tasks_due = list(
-                db.tasks.find({
-                    "user_id": uid,
-                    "status": "Pending",
-                    "deadline": {"$gte": today_str, "$lte": limit_str},
-                }).sort("deadline", 1).limit(3)
-            )
+            recent_graded = conn.execute(
+                """SELECT sub.id, sub.grade, sub.feedback, sub.graded_at, ca.task_name, c.class_name, c.id as class_id, u.name as faculty_name
+                   FROM classroom_submissions sub
+                   JOIN classroom_assignments ca ON sub.assignment_id = ca.id
+                   JOIN classrooms c ON sub.classroom_id = c.id
+                   JOIN users u ON c.faculty_id = u.id
+                   WHERE sub.student_id = ? AND (sub.grade IS NOT NULL OR sub.feedback IS NOT NULL)
+                   ORDER BY sub.id DESC LIMIT 4""",
+                (uid,),
+            ).fetchall()
+            for g in recent_graded:
+                grade_txt = f"Grade: {g['grade']}" if g["grade"] else "Reviewed"
+                notifications.append({
+                    "id": f"grade-{g['id']}",
+                    "type": "grade",
+                    "icon": "fas fa-award text-warning",
+                    "title": f"Assignment Graded • {g['class_name']}",
+                    "text": f"\"{g['task_name']}\" evaluated by {g['faculty_name']}. {grade_txt}",
+                    "time": g["graded_at"] if g["graded_at"] else "Recently",
+                    "url": url_for("classrooms", class_id=g["class_id"], tab="tab-student-tasks"),
+                })
+
+            tasks_due = conn.execute(
+                """SELECT id, task_name, subject, deadline FROM tasks
+                   WHERE user_id=? AND status='Pending'
+                   AND deadline >= ? AND deadline <= date(?, '+3 days')
+                   ORDER BY deadline LIMIT 3""",
+                (uid, today_str, today_str),
+            ).fetchall()
             for t in tasks_due:
                 notifications.append({
-                    "id": f"task-{t['_id']}",
+                    "id": f"task-{t['id']}",
                     "type": "task",
                     "icon": "fas fa-clock text-danger",
-                    "title": f"Task Due: {t.get('task_name', '')}",
-                    "text": f"{t.get('subject', '')} • Deadline: {t.get('deadline', '')}",
+                    "title": f"Task Due: {t['task_name']}",
+                    "text": f"{t['subject']} • Deadline: {t['deadline']}",
                     "time": "Due Soon",
                     "url": url_for("tasks"),
                 })
@@ -410,13 +397,12 @@ def api_notifications():
 
     db_read_ids = set()
     try:
-        db_read_ids = {
-            r["notif_id"]
-            for r in db.notification_reads.find({"user_id": uid}, {"notif_id": 1})
-            if r.get("notif_id")
-        }
+        rows = conn.execute("SELECT notif_id FROM notification_reads WHERE user_id=?", (uid,)).fetchall()
+        db_read_ids = {r["notif_id"] for r in rows}
     except Exception:
         pass
+    finally:
+        conn.close()
 
     session_read_ids = set(session.get("read_notifications", []))
     all_read_ids = db_read_ids | session_read_ids
@@ -431,7 +417,7 @@ def api_notifications():
 @router.route("/api/notifications/read", methods=["POST"])
 @login_required
 def api_notifications_mark_read():
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     data = request.get_json(silent=True) or {}
     ids_to_mark = []
 
@@ -440,34 +426,43 @@ def api_notifications_mark_read():
     elif data.get("id"):
         ids_to_mark = [data.get("id")]
 
-    db = get_db()
-    ts = now_str()
+    conn = get_db()
     try:
         for item_id in ids_to_mark:
             item_id_str = str(item_id).strip()
             if not item_id_str:
                 continue
-            db.notification_reads.update_one(
-                {"user_id": uid, "notif_id": item_id_str},
-                {"$setOnInsert": {"user_id": uid, "notif_id": item_id_str, "read_at": ts}},
-                upsert=True,
+            conn.execute(
+                "INSERT OR IGNORE INTO notification_reads (user_id, notif_id) VALUES (?, ?)",
+                (uid, item_id_str),
             )
             if item_id_str.startswith("vclassnotif-"):
-                nid = to_object_id(item_id_str.split("-", 1)[1])
-                if nid:
-                    db.notifications.update_one({"_id": nid, "user_id": uid}, {"$set": {"is_read": 1}})
+                try:
+                    raw_nid = int(item_id_str.split("-", 1)[1])
+                    conn.execute("UPDATE notifications SET is_read=1 WHERE id=? AND user_id=?", (raw_nid, uid))
+                except Exception:
+                    pass
             if item_id_str.startswith("msg-") or item_id_str.startswith("dm-") or item_id_str.startswith("ann-"):
-                mid = to_object_id(item_id_str.split("-", 1)[1])
-                if mid:
-                    field = "read_by_faculty" if session.get("user_type") == "faculty" else "read_by_student"
-                    db.classroom_messages.update_one({"_id": mid}, {"$set": {field: 1}})
+                try:
+                    raw_msg_id = int(item_id_str.split("-", 1)[1])
+                    if session.get("user_type") == "faculty":
+                        conn.execute("UPDATE classroom_messages SET read_by_faculty=1 WHERE id=?", (raw_msg_id,))
+                    else:
+                        conn.execute("UPDATE classroom_messages SET read_by_student=1 WHERE id=?", (raw_msg_id,))
+                except Exception:
+                    pass
+        conn.commit()
     except Exception:
         pass
 
-    all_reads = [
-        row["notif_id"]
-        for row in db.notification_reads.find({"user_id": uid}, {"notif_id": 1})
-        if row.get("notif_id")
-    ]
+    db_read_rows = []
+    try:
+        db_read_rows = conn.execute("SELECT notif_id FROM notification_reads WHERE user_id=?", (uid,)).fetchall()
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+    all_reads = [row["notif_id"] for row in db_read_rows]
     session["read_notifications"] = all_reads
     return jsonify({"success": True, "read_count": len(all_reads)})

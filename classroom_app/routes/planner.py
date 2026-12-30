@@ -1,33 +1,39 @@
 """Study planner, subjects, tasks, study sessions, data management, and analytics export routes."""
 
 import io
+import sqlite3
 import zipfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 from flask import flash, jsonify, make_response, redirect, render_template, request, session, url_for
-from pymongo.errors import PyMongoError
 
 from ai_engine.schedule_generator import get_priority_breakdown
 from classroom_app.auth_utils import login_required
-from classroom_app.database import get_db, now_str, safe_get
+from classroom_app.database import get_db, safe_get
 from classroom_app.router import Router
 from classroom_app.services.export_service import build_export_dataframe
 from classroom_app.services.schedule_service import auto_reschedule_missed_sessions, regenerate_user_schedule
-from classroom_app.utils.mongo_helpers import serialize_list, to_object_id
 
 router = Router("planner")
 
 
-def _build_planner_context(uid, active_tab: str = "planner") -> dict:
+def _build_planner_context(uid: int, active_tab: str = "planner") -> dict:
     """Build combined Planner (Schedule, Subjects & Tasks) template context."""
-    user_oid = to_object_id(uid)
-    db = get_db()
-    subs = serialize_list(db.subjects.find({"user_id": user_oid}).sort("exam_date", 1)) if user_oid else []
-    schedules = serialize_list(db.schedules.find({"user_id": user_oid}).sort("date", 1)) if user_oid else []
-    all_tasks = serialize_list(db.tasks.find({"user_id": user_oid}).sort("deadline", 1)) if user_oid else []
-    distinct_subs = sorted({s.get("subject_name", "") for s in subs if s.get("subject_name")})
-    subject_names = [{"subject_name": s} for s in distinct_subs]
+    conn = get_db()
+    subs = conn.execute(
+        "SELECT * FROM subjects WHERE user_id=? ORDER BY exam_date", (uid,)
+    ).fetchall()
+    schedules = conn.execute(
+        "SELECT * FROM schedules WHERE user_id=? ORDER BY date", (uid,)
+    ).fetchall()
+    all_tasks = conn.execute(
+        "SELECT * FROM tasks WHERE user_id=? ORDER BY deadline", (uid,)
+    ).fetchall()
+    subject_names = conn.execute(
+        "SELECT DISTINCT subject_name FROM subjects WHERE user_id=?", (uid,)
+    ).fetchall()
+    conn.close()
 
     subjects_data = [dict(s) for s in subs]
     schedule_rows = [dict(s) for s in schedules]
@@ -110,7 +116,7 @@ def _build_planner_context(uid, active_tab: str = "planner") -> dict:
 
         planned_hours = round(sum(float(r["study_hours"]) for r in day_rows), 2)
         completed_hours = round(
-            sum(float(r["study_hours"]) for r in day_rows if int(r.get("completed") or 0) == 1),
+            sum(float(r["study_hours"]) for r in day_rows if int(r["completed"]) == 1),
             2,
         )
         completion_pct = round((completed_hours / planned_hours) * 100, 1) if planned_hours > 0 else 0
@@ -160,7 +166,7 @@ def _build_planner_context(uid, active_tab: str = "planner") -> dict:
 @router.route("/subjects", methods=["GET", "POST"])
 @login_required
 def subjects():
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
 
     if request.method == "POST":
         sname = request.form.get("subject_name", "").strip()
@@ -210,16 +216,16 @@ def subjects():
                 "info",
             )
 
-        db = get_db()
-        db.subjects.insert_one({
-            "user_id": uid,
-            "subject_name": sname,
-            "difficulty": diff,
-            "exam_date": edate,
-            "required_hours": req_hrs,
-            "daily_hours": day_hrs,
-        })
-        scheduled_sessions = regenerate_user_schedule(uid, db)
+        conn = get_db()
+        conn.execute(
+            """INSERT INTO subjects
+               (user_id, subject_name, difficulty, exam_date, required_hours, daily_hours)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (uid, sname, diff, edate, req_hrs, day_hrs),
+        )
+        scheduled_sessions = regenerate_user_schedule(uid, conn)
+        conn.commit()
+        conn.close()
         flash(f'Subject "{sname}" added!', "success")
         flash(f"Schedule auto-updated with {scheduled_sessions} planned session(s).", "info")
         return redirect(url_for("planner", tab=target_tab))
@@ -227,15 +233,16 @@ def subjects():
     return render_template("planner.html", **_build_planner_context(uid, active_tab="subjects"))
 
 
-@router.route("/subjects/delete/<sid>")
+@router.route("/subjects/delete/<int:sid>")
 @login_required
 def delete_subject(sid):
-    uid = to_object_id(session["user_id"])
-    s_oid = to_object_id(sid)
-    db = get_db()
-    if s_oid:
-        db.subjects.delete_one({"_id": s_oid, "user_id": uid})
-    scheduled_sessions = regenerate_user_schedule(uid, db)
+    conn = get_db()
+    conn.execute(
+        "DELETE FROM subjects WHERE id=? AND user_id=?", (sid, session["user_id"])
+    )
+    scheduled_sessions = regenerate_user_schedule(session["user_id"], conn)
+    conn.commit()
+    conn.close()
     flash("Subject removed.", "info")
     flash(f"Schedule re-generated with {scheduled_sessions} session(s).", "info")
     return redirect(url_for("planner", tab="subjects"))
@@ -252,11 +259,16 @@ def planner():
 @router.route("/planner/remaining")
 @login_required
 def planner_remaining():
-    uid = to_object_id(session["user_id"])
-    db = get_db()
+    uid = session["user_id"]
+    conn = get_db()
 
-    subs = serialize_list(db.subjects.find({"user_id": uid}).sort("exam_date", 1))
-    schedules = serialize_list(db.schedules.find({"user_id": uid}).sort("date", 1))
+    subs = conn.execute(
+        "SELECT * FROM subjects WHERE user_id=? ORDER BY exam_date", (uid,)
+    ).fetchall()
+    schedules = conn.execute(
+        "SELECT * FROM schedules WHERE user_id=? ORDER BY date", (uid,)
+    ).fetchall()
+    conn.close()
 
     subjects_data = [dict(s) for s in subs]
     schedule_rows = [dict(s) for s in schedules]
@@ -295,8 +307,10 @@ def planner_remaining():
 @login_required
 def planner_reschedule_missed():
     """Manual trigger for missed-session auto-rescheduling."""
-    db = get_db()
-    moved = auto_reschedule_missed_sessions(session["user_id"], db)
+    conn = get_db()
+    moved = auto_reschedule_missed_sessions(session["user_id"], conn)
+    conn.commit()
+    conn.close()
 
     if moved > 0:
         flash(f"📅 Rescheduled {moved} missed study session(s).", "success")
@@ -308,31 +322,35 @@ def planner_reschedule_missed():
 @router.route("/generate-schedule", methods=["POST"])
 @login_required
 def generate_schedule_route():
-    uid = to_object_id(session["user_id"])
-    db = get_db()
-    has_sub = db.subjects.find_one({"user_id": uid}, {"_id": 1})
+    uid = session["user_id"]
+    conn = get_db()
+    subs = conn.execute("SELECT * FROM subjects WHERE user_id=?", (uid,)).fetchall()
 
-    if not has_sub:
+    if not subs:
         flash("Add at least one subject before generating a schedule.", "warning")
+        conn.close()
         return redirect(url_for("planner", tab="subjects"))
 
-    schedule_count = regenerate_user_schedule(uid, db)
+    schedule_count = regenerate_user_schedule(uid, conn)
+    conn.commit()
+    conn.close()
     flash(f"✅ Schedule generated — {schedule_count} study sessions planned!", "success")
     return redirect(url_for("planner"))
 
 
-@router.route("/schedule/toggle/<sid>", methods=["POST"])
+@router.route("/schedule/toggle/<int:sid>", methods=["POST"])
 @login_required
 def toggle_schedule_status(sid):
     """Toggle a schedule session between Pending and Done."""
-    uid = to_object_id(session["user_id"])
-    s_oid = to_object_id(sid)
-    db = get_db()
+    uid = session["user_id"]
+    conn = get_db()
 
-    row = db.schedules.find_one({"_id": s_oid, "user_id": uid}, {"completed": 1, "date": 1}) if s_oid else None
+    row = conn.execute(
+        "SELECT completed, date FROM schedules WHERE id=? AND user_id=?", (sid, uid)
+    ).fetchone()
 
     if row:
-        new_state = 0 if int(row.get("completed") or 0) == 1 else 1
+        new_state = 0 if int(row["completed"]) == 1 else 1
         if new_state == 1:
             try:
                 session_date = datetime.strptime(row["date"], "%Y-%m-%d").date()
@@ -340,16 +358,22 @@ def toggle_schedule_status(sid):
                 session_date = date.today()
 
             if session_date > date.today():
+                conn.close()
                 flash("You can mark a session as done only on or after its scheduled date.", "warning")
                 return redirect(request.referrer or url_for("planner"))
 
-        db.schedules.update_one({"_id": s_oid, "user_id": uid}, {"$set": {"completed": new_state}})
+        conn.execute(
+            "UPDATE schedules SET completed=? WHERE id=? AND user_id=?",
+            (new_state, sid, uid),
+        )
+        conn.commit()
         flash("Schedule session updated.", "success")
 
+    conn.close()
     return redirect(request.referrer or url_for("planner"))
 
 
-@router.route("/schedule/time/<sid>", methods=["POST"])
+@router.route("/schedule/time/<int:sid>", methods=["POST"])
 @login_required
 def update_schedule_time(sid):
     """Save a study time for one schedule row."""
@@ -362,18 +386,19 @@ def update_schedule_time(sid):
             flash("Please enter a valid time in HH:MM format.", "warning")
             return redirect(request.referrer or url_for("planner"))
 
-    uid = to_object_id(session["user_id"])
-    s_oid = to_object_id(sid)
-    db = get_db()
+    conn = get_db()
     try:
-        if s_oid:
-            db.schedules.update_one(
-                {"_id": s_oid, "user_id": uid},
-                {"$set": {"scheduled_time": time_value or None}},
-            )
+        conn.execute(
+            "UPDATE schedules SET scheduled_time=? WHERE id=? AND user_id=?",
+            (time_value or None, sid, session["user_id"]),
+        )
+        conn.commit()
         flash("Schedule time saved.", "success")
-    except PyMongoError as e:
+    except sqlite3.Error as e:
+        conn.rollback()
         flash(f"Failed to save schedule time: {e}", "danger")
+    finally:
+        conn.close()
 
     return redirect(request.referrer or url_for("planner"))
 
@@ -388,7 +413,7 @@ def tasks():
 @router.route("/tasks/add", methods=["POST"])
 @login_required
 def add_task():
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     tname = request.form.get("task_name", "").strip()
     subject = request.form.get("subject", "").strip()
     deadline = request.form.get("deadline", "").strip()
@@ -407,28 +432,27 @@ def add_task():
         flash("Deadline cannot be in the past.", "warning")
         return redirect(url_for("planner", tab="tasks"))
 
-    db = get_db()
+    conn = get_db()
     try:
-        db.tasks.insert_one({
-            "user_id": uid,
-            "task_name": tname,
-            "subject": subject,
-            "deadline": deadline,
-            "status": "Pending",
-            "attachment_path": "",
-            "attachment_name": "",
-            "attachment_mime": "",
-            "completed_at": "",
-            "created_at": now_str(),
-        })
+        conn.execute(
+            "INSERT INTO tasks (user_id, task_name, subject, deadline, status) VALUES (?,?,?,?,'Pending')",
+            (uid, tname, subject, deadline),
+        )
+        conn.commit()
+        conn.close()
         flash("Task added!", "success")
         return redirect(url_for("planner", tab="tasks"))
-    except PyMongoError as e:
+    except sqlite3.Error as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
         flash(f"Failed to add task: {e}", "danger")
         return redirect(url_for("planner", tab="tasks"))
 
 
-@router.route("/tasks/edit/<tid>", methods=["POST"])
+@router.route("/tasks/edit/<int:tid>", methods=["POST"])
 @login_required
 def edit_task(tid):
     tname = request.form.get("task_name", "").strip()
@@ -449,59 +473,80 @@ def edit_task(tid):
         flash("Deadline cannot be in the past.", "warning")
         return redirect(url_for("planner", tab="tasks"))
 
-    uid = to_object_id(session["user_id"])
-    t_oid = to_object_id(tid)
-    db = get_db()
+    conn = get_db()
     try:
-        if t_oid:
-            db.tasks.update_one(
-                {"_id": t_oid, "user_id": uid},
-                {"$set": {"task_name": tname, "subject": subject, "deadline": deadline}},
-            )
+        conn.execute(
+            "UPDATE tasks SET task_name=?, subject=?, deadline=? WHERE id=? AND user_id=?",
+            (tname, subject, deadline, tid, session["user_id"]),
+        )
+        conn.commit()
+        conn.close()
         flash("Task updated!", "success")
         return redirect(url_for("planner", tab="tasks"))
-    except PyMongoError as e:
+    except sqlite3.Error as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
         flash(f"Failed to update task: {e}", "danger")
         return redirect(url_for("planner", tab="tasks"))
 
 
-@router.route("/tasks/delete/<tid>")
+@router.route("/tasks/delete/<int:tid>")
 @login_required
 def delete_task(tid):
-    uid = to_object_id(session["user_id"])
-    t_oid = to_object_id(tid)
-    db = get_db()
+    conn = get_db()
     try:
-        if t_oid:
-            db.tasks.delete_one({"_id": t_oid, "user_id": uid})
+        conn.execute(
+            "DELETE FROM tasks WHERE id=? AND user_id=?", (tid, session["user_id"])
+        )
+        conn.commit()
+        conn.close()
         flash("Task deleted.", "info")
         return redirect(url_for("planner", tab="tasks"))
-    except PyMongoError as e:
+    except sqlite3.Error as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
         flash(f"Failed to delete task: {e}", "danger")
         return redirect(url_for("planner", tab="tasks"))
 
 
-@router.route("/tasks/complete/<tid>")
+@router.route("/tasks/complete/<int:tid>")
 @login_required
 def complete_task(tid):
-    uid = to_object_id(session["user_id"])
-    t_oid = to_object_id(tid)
-    db = get_db()
+    conn = get_db()
     try:
-        if t_oid:
-            db.tasks.update_one(
-                {"_id": t_oid, "user_id": uid},
-                {"$set": {"status": "Completed", "completed_at": now_str()}},
-            )
+        conn.execute(
+            "UPDATE tasks SET status='Completed', completed_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",
+            (tid, session["user_id"]),
+        )
+        conn.commit()
         try:
-            completed = db.tasks.count_documents({"user_id": uid, "status": "Completed"})
-            total = db.tasks.count_documents({"user_id": uid})
-            pct = round(completed / total * 100, 1) if total > 0 else 0
+            completed = conn.execute(
+                "SELECT COUNT(*) AS c FROM tasks WHERE user_id=? AND status='Completed'",
+                (session["user_id"],),
+            ).fetchone()["c"]
+            total = conn.execute(
+                "SELECT COUNT(*) AS c FROM tasks WHERE user_id=?",
+                (session["user_id"],),
+            ).fetchone()["c"]
+            pct = round(completed / total * 100, 1) if total and total > 0 else 0
             flash(f"🎉 Task completed! Productivity: {pct}% ({completed}/{total} tasks completed)", "success")
         except Exception:
             flash("🎉 Task completed! Great work!", "success")
+        finally:
+            conn.close()
         return redirect(url_for("planner", tab="tasks"))
-    except PyMongoError as e:
+    except sqlite3.Error as e:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
         flash(f"Failed to complete task: {e}", "danger")
         return redirect(url_for("planner", tab="tasks"))
 
@@ -510,7 +555,7 @@ def complete_task(tid):
 @login_required
 def log_study_session():
     data = request.get_json(silent=True) or {}
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     subject = data.get("subject", "").strip()
     try:
         hours = float(data.get("hours", 0))
@@ -519,27 +564,29 @@ def log_study_session():
     today = date.today().strftime("%Y-%m-%d")
 
     if hours > 0 and subject:
-        db = get_db()
-        db.study_sessions.insert_one({
-            "user_id": uid,
-            "subject": subject,
-            "hours": round(hours, 2),
-            "date": today,
-        })
-
-        scheduled = db.schedules.find_one(
-            {"user_id": uid, "subject": subject, "date": today, "completed": {"$in": [0, False, None]}},
-            sort=[("_id", 1)],
+        conn = get_db()
+        conn.execute(
+            "INSERT INTO study_sessions (user_id, subject, hours, date) VALUES (?,?,?,?)",
+            (uid, subject, round(hours, 2), today),
         )
+
+        scheduled = conn.execute(
+            """SELECT id FROM schedules
+               WHERE user_id=? AND subject=? AND date=? AND completed=0
+               ORDER BY id LIMIT 1""",
+            (uid, subject, today),
+        ).fetchone()
 
         linked = False
         if scheduled:
-            db.schedules.update_one(
-                {"_id": scheduled["_id"], "user_id": uid},
-                {"$set": {"completed": 1}},
+            conn.execute(
+                "UPDATE schedules SET completed=1 WHERE id=? AND user_id=?",
+                (scheduled["id"], uid),
             )
             linked = True
 
+        conn.commit()
+        conn.close()
         return jsonify({
             "status": "ok",
             "message": f"Logged {hours:.2f}h for {subject}!",
@@ -553,48 +600,49 @@ def log_study_session():
 @login_required
 def subjects_list():
     """Return a JSON list of subject names for the AI Study Planner timer dropdown."""
-    uid = to_object_id(session["user_id"])
-    db = get_db()
-    names = sorted({
-        s.get("subject_name")
-        for s in db.subjects.find({"user_id": uid}, {"subject_name": 1})
-        if s.get("subject_name")
-    })
-    return jsonify(names)
+    uid = session["user_id"]
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT DISTINCT subject_name FROM subjects WHERE user_id=?", (uid,)
+    ).fetchall()
+    conn.close()
+    return jsonify([r["subject_name"] for r in rows])
 
 
 @router.route("/api/schedule-info")
 @login_required
 def schedule_info():
     """Return the next planned schedule row for a subject."""
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     subject = request.args.get("subject", "").strip()
 
     if not subject:
         return jsonify({"status": "error", "message": "Missing subject."}), 400
 
-    db = get_db()
-    rows = list(db.schedules.find({"user_id": uid, "subject": subject}))
-    if not rows:
+    conn = get_db()
+    row = conn.execute(
+        """
+        SELECT date, subject, study_hours, completed, scheduled_time
+        FROM schedules
+        WHERE user_id=? AND subject=?
+        ORDER BY date ASC, CASE WHEN scheduled_time IS NULL OR scheduled_time='' THEN 1 ELSE 0 END, scheduled_time ASC, id ASC
+        LIMIT 1
+        """,
+        (uid, subject),
+    ).fetchone()
+    conn.close()
+
+    if not row:
         return jsonify({"status": "ok", "found": False})
 
-    rows.sort(
-        key=lambda r: (
-            str(r.get("date") or ""),
-            1 if not r.get("scheduled_time") else 0,
-            str(r.get("scheduled_time") or ""),
-            str(r["_id"]),
-        )
-    )
-    row = rows[0]
     return jsonify({
         "status": "ok",
         "found": True,
-        "date": row.get("date", ""),
-        "subject": row.get("subject", ""),
-        "study_hours": row.get("study_hours", 0),
-        "completed": int(row.get("completed") or 0),
-        "scheduled_time": row.get("scheduled_time") or "",
+        "date": row["date"],
+        "subject": row["subject"],
+        "study_hours": row["study_hours"],
+        "completed": int(row["completed"] or 0),
+        "scheduled_time": row["scheduled_time"] or "",
     })
 
 
@@ -603,7 +651,7 @@ def schedule_info():
 def export_backup_zip():
     """Download one ZIP containing all analytics CSV exports."""
     uid = session["user_id"]
-    db = get_db()
+    conn = get_db()
 
     datasets = [
         ("daily", "daily_hours.csv"),
@@ -615,9 +663,10 @@ def export_backup_zip():
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for dataset, filename in datasets:
-            df = build_export_dataframe(uid, dataset, db)
+            df = build_export_dataframe(uid, dataset, conn)
             zf.writestr(filename, df.to_csv(index=False))
 
+    conn.close()
     zip_buffer.seek(0)
 
     response = make_response(zip_buffer.getvalue())
@@ -637,8 +686,9 @@ def export_analytics_csv(dataset):
     if dataset not in allowed:
         return jsonify({"status": "error", "message": "Invalid dataset"}), 400
 
-    db = get_db()
-    df = build_export_dataframe(uid, dataset, db)
+    conn = get_db()
+    df = build_export_dataframe(uid, dataset, conn)
+    conn.close()
 
     csv_data = df.to_csv(index=False)
     response = make_response(csv_data)

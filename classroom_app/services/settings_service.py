@@ -5,14 +5,12 @@ import io
 import os
 from typing import Any, Dict, Iterable, List, Optional
 
-from bson import ObjectId
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from classroom_app.services.vclass_service import delete_vclass_session
 from classroom_app.sockets.vclass_sockets import emit_vclass_ended
-from classroom_app.utils.mongo_helpers import serialize_doc, to_object_id
 
 
 def _remove_upload_file(rel_path: Optional[str], upload_folder: str) -> None:
@@ -33,355 +31,329 @@ def _remove_upload_file(rel_path: Optional[str], upload_folder: str) -> None:
         pass
 
 
-def _normalize_ids(raw_ids: Iterable[Any]) -> List[ObjectId]:
-    """Convert an iterable of IDs to a deduplicated list of valid ObjectIds."""
-    out: List[ObjectId] = []
-    seen: set[ObjectId] = set()
+def _normalize_ids(raw_ids: Iterable[Any]) -> List[int]:
+    """Convert an iterable of IDs to a deduplicated list of positive ints."""
+    out: List[int] = []
+    seen = set()
     for val in raw_ids or []:
-        oid = to_object_id(val)
-        if oid is not None and oid not in seen:
-            seen.add(oid)
-            out.append(oid)
+        try:
+            iv = int(val)
+        except (TypeError, ValueError):
+            continue
+        if iv > 0 and iv not in seen:
+            seen.add(iv)
+            out.append(iv)
     return out
 
 
 # ── Faculty Cleanup & Cascade Deletes ─────────────────────────────────────────
 
-def delete_vclass_sessions_bulk(db, session_ids: Iterable[Any], faculty_id, socketio=None) -> List[Dict[str, Any]]:
+def delete_vclass_sessions_bulk(conn, session_ids: Iterable[Any], faculty_id: int, socketio=None) -> List[Dict[str, Any]]:
     """Delete one or more faculty-owned V-Class sessions and emit end notifications if live."""
     ids = _normalize_ids(session_ids)
     deleted: List[Dict[str, Any]] = []
     for sid in ids:
-        row = delete_vclass_session(db, sid, faculty_id)
+        row = delete_vclass_session(conn, sid, faculty_id)
         if row:
             deleted.append(row)
             if socketio and int(row.get("is_live") or 0) == 1:
-                emit_vclass_ended(socketio, row.get("room_name", ""), str(sid))
+                emit_vclass_ended(socketio, row.get("room_name", ""), sid)
     return deleted
 
 
-def delete_tests_bulk(db, test_ids: Iterable[Any], faculty_id) -> List[Dict[str, Any]]:
+def delete_tests_bulk(conn, test_ids: Iterable[Any], faculty_id: int) -> List[Dict[str, Any]]:
     """Cascade-delete one or more faculty-owned tests and all child records."""
     ids = _normalize_ids(test_ids)
-    f_oid = to_object_id(faculty_id)
-    if not ids or not f_oid:
+    if not ids:
         return []
-
     deleted: List[Dict[str, Any]] = []
-    for tid in ids:
-        row = db.tests.find_one({"_id": tid, "faculty_id": f_oid}, {"title": 1, "classroom_id": 1})
-        if not row:
-            continue
-        tid_str = str(tid)
-        db.test_violations.delete_many({"test_id": tid})
-        db.test_answers.delete_many({"test_id": tid})
-        db.test_attempts.delete_many({"test_id": tid})
-        db.test_assignments.delete_many({"test_id": tid})
-        db.test_questions.delete_many({"test_id": tid})
-        db.notification_reads.delete_many({
-            "$or": [
-                {"notif_id": f"testactive-{tid_str}"},
-                {"notif_id": {"$regex": f"^testres-{tid_str}-"}},
-            ]
-        })
-        db.tests.delete_one({"_id": tid, "faculty_id": f_oid})
-        deleted.append(serialize_doc(row))
+    with conn:
+        for tid in ids:
+            row = conn.execute(
+                "SELECT id, title, classroom_id FROM tests WHERE id = ? AND faculty_id = ?",
+                (tid, faculty_id),
+            ).fetchone()
+            if not row:
+                continue
+            conn.execute("DELETE FROM test_violations WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM test_answers WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM test_attempts WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM test_assignments WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM test_questions WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM notification_reads WHERE notif_id = ? OR notif_id LIKE ?", (f"testactive-{tid}", f"testres-{tid}-%"))
+            conn.execute("DELETE FROM tests WHERE id = ? AND faculty_id = ?", (tid, faculty_id))
+            deleted.append(dict(row))
     return deleted
 
 
-def delete_quizzes_bulk(db, quiz_ids: Iterable[Any], faculty_id) -> List[Dict[str, Any]]:
+def delete_quizzes_bulk(conn, quiz_ids: Iterable[Any], faculty_id: int) -> List[Dict[str, Any]]:
     """Cascade-delete one or more faculty-owned quizzes and student submissions."""
     ids = _normalize_ids(quiz_ids)
-    f_oid = to_object_id(faculty_id)
-    if not ids or not f_oid:
+    if not ids:
         return []
-
     deleted: List[Dict[str, Any]] = []
-    for qid in ids:
-        row = db.quizzes.find_one({"_id": qid, "faculty_id": f_oid}, {"title": 1, "classroom_id": 1})
-        if not row:
-            continue
-        subs = list(db.quiz_submissions.find({"quiz_id": qid}, {"_id": 1}))
-        sub_notifs = [f"quizsub-{s['_id']}" for s in subs]
-        db.quiz_submissions.delete_many({"quiz_id": qid})
-        db.notification_reads.delete_many({
-            "$or": [
-                {"notif_id": f"livequiz-{qid}"},
-                *([{"notif_id": {"$in": sub_notifs}}] if sub_notifs else []),
-            ]
-        })
-        db.quizzes.delete_one({"_id": qid, "faculty_id": f_oid})
-        deleted.append(serialize_doc(row))
+    with conn:
+        for qid in ids:
+            row = conn.execute(
+                "SELECT id, title, classroom_id FROM quizzes WHERE id = ? AND faculty_id = ?",
+                (qid, faculty_id),
+            ).fetchone()
+            if not row:
+                continue
+            conn.execute("DELETE FROM quiz_submissions WHERE quiz_id = ?", (qid,))
+            conn.execute("DELETE FROM notification_reads WHERE notif_id = ? OR notif_id LIKE ?", (f"livequiz-{qid}", f"quizsub-%"))
+            conn.execute("DELETE FROM quizzes WHERE id = ? AND faculty_id = ?", (qid, faculty_id))
+            deleted.append(dict(row))
     return deleted
 
 
-def delete_assignments_bulk(db, assignment_ids: Iterable[Any], faculty_id, upload_folder: str) -> List[Dict[str, Any]]:
+def delete_assignments_bulk(conn, assignment_ids: Iterable[Any], faculty_id: int, upload_folder: str) -> List[Dict[str, Any]]:
     """Cascade-delete one or more faculty-owned classroom assignments, submissions, and files."""
     ids = _normalize_ids(assignment_ids)
-    f_oid = to_object_id(faculty_id)
-    if not ids or not f_oid:
+    if not ids:
         return []
-
     deleted: List[Dict[str, Any]] = []
     files_to_remove: List[str] = []
-    for aid in ids:
-        row = db.classroom_assignments.find_one(
-            {"_id": aid, "faculty_id": f_oid},
-            {"task_name": 1, "classroom_id": 1, "student_id": 1, "attachment_path": 1},
-        )
-        if not row:
-            continue
-        if row.get("attachment_path"):
-            files_to_remove.append(row["attachment_path"])
-
-        notif_keys = [f"cassign-{aid}"]
-        for s in db.classroom_submissions.find({"assignment_id": aid}, {"file_path": 1}):
-            if s.get("file_path"):
-                files_to_remove.append(s["file_path"])
-            notif_keys.extend([f"sub-{s['_id']}", f"grade-{s['_id']}"])
-
-        db.classroom_submissions.delete_many({"assignment_id": aid})
-        db.notification_reads.delete_many({"notif_id": {"$in": notif_keys}})
-        db.classroom_assignments.delete_one({"_id": aid, "faculty_id": f_oid})
-        deleted.append(serialize_doc(row))
+    with conn:
+        for aid in ids:
+            row = conn.execute(
+                "SELECT id, task_name, classroom_id, student_id, attachment_path FROM classroom_assignments WHERE id = ? AND faculty_id = ?",
+                (aid, faculty_id),
+            ).fetchone()
+            if not row:
+                continue
+            if row["attachment_path"]:
+                files_to_remove.append(row["attachment_path"])
+            for s in conn.execute("SELECT id, file_path FROM classroom_submissions WHERE assignment_id = ?", (aid,)).fetchall():
+                if s["file_path"]:
+                    files_to_remove.append(s["file_path"])
+                conn.execute("DELETE FROM notification_reads WHERE notif_id = ? OR notif_id = ?", (f"sub-{s['id']}", f"grade-{s['id']}"))
+            conn.execute("DELETE FROM classroom_submissions WHERE assignment_id = ?", (aid,))
+            conn.execute("DELETE FROM notification_reads WHERE notif_id = ?", (f"cassign-{aid}",))
+            conn.execute("DELETE FROM classroom_assignments WHERE id = ? AND faculty_id = ?", (aid, faculty_id))
+            deleted.append(dict(row))
 
     for fp in files_to_remove:
         _remove_upload_file(fp, upload_folder)
     return deleted
 
 
-def delete_resources_bulk(db, resource_ids: Iterable[Any], faculty_id, upload_folder: str) -> List[Dict[str, Any]]:
+def delete_resources_bulk(conn, resource_ids: Iterable[Any], faculty_id: int, upload_folder: str) -> List[Dict[str, Any]]:
     """Delete one or more faculty-owned classroom resources, view logs, and uploaded files."""
     ids = _normalize_ids(resource_ids)
-    f_oid = to_object_id(faculty_id)
-    if not ids or not f_oid:
+    if not ids:
         return []
-
     deleted: List[Dict[str, Any]] = []
     files_to_remove: List[str] = []
-    faculty_class_ids = {
-        c["_id"] for c in db.classrooms.find({"faculty_id": f_oid}, {"_id": 1})
-    }
-
-    for rid in ids:
-        row = db.classroom_resources.find_one(
-            {"_id": rid},
-            {"title": 1, "classroom_id": 1, "file_path": 1},
-        )
-        if not row or row.get("classroom_id") not in faculty_class_ids:
-            continue
-        if row.get("file_path"):
-            files_to_remove.append(row["file_path"])
-        db.resource_views.delete_many({"resource_id": rid})
-        db.notification_reads.delete_many({"notif_id": f"res-{rid}"})
-        db.classroom_resources.delete_one({"_id": rid})
-        deleted.append(serialize_doc(row))
+    with conn:
+        for rid in ids:
+            row = conn.execute(
+                """SELECT r.id, r.title, r.classroom_id, r.file_path
+                   FROM classroom_resources r
+                   JOIN classrooms c ON c.id = r.classroom_id
+                   WHERE r.id = ? AND c.faculty_id = ?""",
+                (rid, faculty_id),
+            ).fetchone()
+            if not row:
+                continue
+            if row["file_path"]:
+                files_to_remove.append(row["file_path"])
+            conn.execute("DELETE FROM resource_views WHERE resource_id = ?", (rid,))
+            conn.execute("DELETE FROM notification_reads WHERE notif_id = ?", (f"res-{rid}",))
+            conn.execute("DELETE FROM classroom_resources WHERE id = ?", (rid,))
+            deleted.append(dict(row))
 
     for fp in files_to_remove:
         _remove_upload_file(fp, upload_folder)
     return deleted
 
 
-def _collect_classroom_files(db, class_oid: ObjectId) -> List[str]:
-    """Collect all uploaded file paths belonging to a classroom across collections."""
+def _collect_classroom_files(conn, class_id: int) -> List[str]:
+    """Collect all uploaded file paths belonging to a classroom across tables."""
     files: List[str] = []
-    for coll_name, field in (
+    for table, col in (
         ("classroom_assignments", "attachment_path"),
         ("classroom_messages", "attachment_path"),
         ("classroom_resources", "file_path"),
         ("classroom_submissions", "file_path"),
         ("revision_notes", "file_path"),
     ):
-        for row in db[coll_name].find({"classroom_id": class_oid}, {field: 1}):
-            if row.get(field):
-                files.append(row[field])
+        for row in conn.execute(f"SELECT {col} FROM {table} WHERE classroom_id = ?", (class_id,)).fetchall():
+            if row and row[col]:
+                files.append(row[col])
     return files
 
 
-def delete_classroom_cascade(db, class_id, faculty_id, upload_folder: str) -> Optional[Dict[str, Any]]:
-    """Delete an entire faculty-owned classroom, all dependent documents, and uploaded files."""
-    c_oid = to_object_id(class_id)
-    f_oid = to_object_id(faculty_id)
-    if not c_oid or not f_oid:
-        return None
-
-    classroom = db.classrooms.find_one(
-        {"_id": c_oid, "faculty_id": f_oid},
-        {"class_name": 1, "class_code": 1},
-    )
+def delete_classroom_cascade(conn, class_id: int, faculty_id: int, upload_folder: str) -> Optional[Dict[str, Any]]:
+    """Delete an entire faculty-owned classroom, all dependent database rows, and uploaded files."""
+    classroom = conn.execute(
+        "SELECT id, class_name, class_code FROM classrooms WHERE id = ? AND faculty_id = ?",
+        (class_id, faculty_id),
+    ).fetchone()
     if not classroom:
         return None
 
-    files_to_remove = _collect_classroom_files(db, c_oid)
+    files_to_remove = _collect_classroom_files(conn, class_id)
+    with conn:
+        notif_rows = conn.execute(
+            """SELECT id FROM notifications
+               WHERE notif_type = 'vclass'
+                 AND reference_id IN (SELECT id FROM vclass_sessions WHERE classroom_id = ?)""",
+            (class_id,),
+        ).fetchall()
+        for n in notif_rows:
+            conn.execute("DELETE FROM notification_reads WHERE notif_id = ?", (f"vclassnotif-{n['id']}",))
 
-    vc_ids = [s["_id"] for s in db.vclass_sessions.find({"classroom_id": c_oid}, {"_id": 1})]
-    if vc_ids:
-        notif_docs = list(
-            db.notifications.find({"notif_type": "vclass", "reference_id": {"$in": vc_ids}}, {"_id": 1})
+        conn.execute(
+            """DELETE FROM notifications
+               WHERE notif_type = 'vclass'
+                 AND reference_id IN (SELECT id FROM vclass_sessions WHERE classroom_id = ?)""",
+            (class_id,),
         )
-        notif_keys = [f"vclassnotif-{n['_id']}" for n in notif_docs]
-        if notif_keys:
-            db.notification_reads.delete_many({"notif_id": {"$in": notif_keys}})
-        db.notifications.delete_many({"notif_type": "vclass", "reference_id": {"$in": vc_ids}})
-        db.vclass_warnings.delete_many({"session_id": {"$in": vc_ids}})
-        db.vclass_attendance.delete_many({"session_id": {"$in": vc_ids}})
-        db.vclass_sessions.delete_many({"classroom_id": c_oid})
+        conn.execute("DELETE FROM vclass_warnings WHERE session_id IN (SELECT id FROM vclass_sessions WHERE classroom_id = ?)", (class_id,))
+        conn.execute("DELETE FROM vclass_attendance WHERE session_id IN (SELECT id FROM vclass_sessions WHERE classroom_id = ?)", (class_id,))
+        conn.execute("DELETE FROM vclass_sessions WHERE classroom_id = ?", (class_id,))
 
-    test_ids = [t["_id"] for t in db.tests.find({"classroom_id": c_oid}, {"_id": 1})]
-    if test_ids:
-        db.test_violations.delete_many({"test_id": {"$in": test_ids}})
-        db.test_answers.delete_many({"test_id": {"$in": test_ids}})
-        db.test_attempts.delete_many({"test_id": {"$in": test_ids}})
-        db.test_assignments.delete_many({"test_id": {"$in": test_ids}})
-        db.test_questions.delete_many({"test_id": {"$in": test_ids}})
-        db.tests.delete_many({"classroom_id": c_oid})
+        test_ids = [r["id"] for r in conn.execute("SELECT id FROM tests WHERE classroom_id = ?", (class_id,)).fetchall()]
+        for tid in test_ids:
+            conn.execute("DELETE FROM test_violations WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM test_answers WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM test_attempts WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM test_assignments WHERE test_id = ?", (tid,))
+            conn.execute("DELETE FROM test_questions WHERE test_id = ?", (tid,))
+        conn.execute("DELETE FROM tests WHERE classroom_id = ?", (class_id,))
 
-    db.resource_views.delete_many({"classroom_id": c_oid})
-    db.classroom_submissions.delete_many({"classroom_id": c_oid})
-    db.classroom_resources.delete_many({"classroom_id": c_oid})
-    db.classroom_messages.delete_many({"classroom_id": c_oid})
-    db.classroom_assignments.delete_many({"classroom_id": c_oid})
-    db.classroom_members.delete_many({"classroom_id": c_oid})
-    db.quiz_submissions.delete_many({"classroom_id": c_oid})
-    db.quizzes.delete_many({"classroom_id": c_oid, "faculty_id": f_oid})
-    db.revision_notes.delete_many({"classroom_id": c_oid})
-    db.classrooms.delete_one({"_id": c_oid, "faculty_id": f_oid})
+        conn.execute("DELETE FROM resource_views WHERE classroom_id = ?", (class_id,))
+        conn.execute("DELETE FROM classroom_submissions WHERE classroom_id = ?", (class_id,))
+        conn.execute("DELETE FROM classroom_resources WHERE classroom_id = ?", (class_id,))
+        conn.execute("DELETE FROM classroom_messages WHERE classroom_id = ?", (class_id,))
+        conn.execute("DELETE FROM classroom_assignments WHERE classroom_id = ?", (class_id,))
+        conn.execute("DELETE FROM classroom_members WHERE classroom_id = ?", (class_id,))
+        conn.execute("DELETE FROM quiz_submissions WHERE classroom_id = ?", (class_id,))
+        conn.execute("DELETE FROM quizzes WHERE classroom_id = ? AND faculty_id = ?", (class_id, faculty_id))
+        conn.execute("DELETE FROM revision_notes WHERE classroom_id = ?", (class_id,))
+        conn.execute("DELETE FROM classrooms WHERE id = ? AND faculty_id = ?", (class_id, faculty_id))
 
     for fp in files_to_remove:
         _remove_upload_file(fp, upload_folder)
-    return serialize_doc(classroom)
+    return dict(classroom)
 
 
 # ── Faculty Settings & Manage Data Queries ────────────────────────────────────
 
-def get_faculty_cleanup_items(db, faculty_id) -> Dict[str, List[Dict[str, Any]]]:
+def get_faculty_cleanup_items(conn, faculty_id: int) -> Dict[str, List[Dict[str, Any]]]:
     """Fetch all faculty-owned V-Class sessions, tests, quizzes, assignments, and resources for cleanup."""
-    f_oid = to_object_id(faculty_id)
-    if not f_oid:
-        return {"vclass_sessions": [], "tests": [], "quizzes": [], "assignments": [], "resources": []}
+    vclass_rows = conn.execute(
+        """SELECT vs.id, vs.title, vs.class_code, vs.started_at, vs.ended_at, vs.is_live, vs.proctored,
+                  c.class_name,
+                  (SELECT COUNT(*) FROM vclass_attendance va WHERE va.session_id = vs.id AND va.status != 'Absent') AS participant_count
+           FROM vclass_sessions vs
+           LEFT JOIN classrooms c ON c.id = vs.classroom_id
+           WHERE vs.faculty_id = ?
+           ORDER BY vs.is_live DESC, vs.id DESC""",
+        (faculty_id,),
+    ).fetchall()
 
-    classes_by_id = {
-        c["_id"]: c
-        for c in db.classrooms.find({"faculty_id": f_oid}, {"class_name": 1, "class_code": 1})
-    }
+    test_rows = conn.execute(
+        """SELECT t.id, t.title, t.subject, t.deadline, t.start_date, t.total_marks, t.manual_status,
+                  COALESCE(c.class_code, 'ALL') AS class_code,
+                  COALESCE(c.class_name, 'General') AS class_name,
+                  (SELECT COUNT(*) FROM test_attempts ta WHERE ta.test_id = t.id AND ta.status IN ('Submitted', 'Evaluated', 'Terminated')) AS submissions_count
+           FROM tests t
+           LEFT JOIN classrooms c ON c.id = t.classroom_id
+           WHERE t.faculty_id = ?
+           ORDER BY t.id DESC""",
+        (faculty_id,),
+    ).fetchall()
 
-    vclass_sessions = []
-    for vs in db.vclass_sessions.find({"faculty_id": f_oid}).sort([("is_live", -1), ("_id", -1)]):
-        cls = classes_by_id.get(vs.get("classroom_id"), {})
-        doc = serialize_doc(vs)
-        doc["class_name"] = cls.get("class_name")
-        doc["participant_count"] = db.vclass_attendance.count_documents(
-            {"session_id": vs["_id"], "status": {"$ne": "Absent"}}
-        )
-        vclass_sessions.append(doc)
+    quiz_rows = conn.execute(
+        """SELECT q.id, q.title, q.subject, q.status, q.duration_minutes, q.created_at,
+                  COALESCE(c.class_code, 'ALL') AS class_code,
+                  COALESCE(c.class_name, 'All Classes') AS class_name,
+                  (SELECT COUNT(*) FROM quiz_submissions qs WHERE qs.quiz_id = q.id) AS submissions_count
+           FROM quizzes q
+           LEFT JOIN classrooms c ON c.id = q.classroom_id
+           WHERE q.faculty_id = ?
+           ORDER BY q.id DESC""",
+        (faculty_id,),
+    ).fetchall()
 
-    tests = []
-    for t in db.tests.find({"faculty_id": f_oid}).sort("_id", -1):
-        cls = classes_by_id.get(t.get("classroom_id"), {})
-        doc = serialize_doc(t)
-        doc["class_code"] = cls.get("class_code") or "ALL"
-        doc["class_name"] = cls.get("class_name") or "General"
-        doc["submissions_count"] = db.test_attempts.count_documents(
-            {"test_id": t["_id"], "status": {"$in": ["Submitted", "Evaluated", "Terminated"]}}
-        )
-        tests.append(doc)
+    assignment_rows = conn.execute(
+        """SELECT ca.id, ca.task_name, ca.subject, ca.deadline, ca.status, ca.created_at,
+                  c.class_code, c.class_name, u.name AS student_name,
+                  (SELECT COUNT(*) FROM classroom_submissions cs WHERE cs.assignment_id = ca.id) AS submissions_count
+           FROM classroom_assignments ca
+           JOIN classrooms c ON c.id = ca.classroom_id
+           JOIN users u ON u.id = ca.student_id
+           WHERE ca.faculty_id = ?
+           ORDER BY ca.id DESC LIMIT 100""",
+        (faculty_id,),
+    ).fetchall()
 
-    quizzes = []
-    for q in db.quizzes.find({"faculty_id": f_oid}).sort("_id", -1):
-        cls = classes_by_id.get(q.get("classroom_id"), {})
-        doc = serialize_doc(q)
-        doc["class_code"] = cls.get("class_code") or "ALL"
-        doc["class_name"] = cls.get("class_name") or "All Classes"
-        doc["submissions_count"] = db.quiz_submissions.count_documents({"quiz_id": q["_id"]})
-        quizzes.append(doc)
-
-    raw_assignments = list(db.classroom_assignments.find({"faculty_id": f_oid}).sort("_id", -1).limit(100))
-    stu_ids = list({a["student_id"] for a in raw_assignments if a.get("student_id")})
-    users_by_id = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": stu_ids}}, {"name": 1})}
-    assignments = []
-    for ca in raw_assignments:
-        cls = classes_by_id.get(ca.get("classroom_id"), {})
-        doc = serialize_doc(ca)
-        doc["class_code"] = cls.get("class_code", "")
-        doc["class_name"] = cls.get("class_name", "")
-        doc["student_name"] = users_by_id.get(ca.get("student_id"), "")
-        doc["submissions_count"] = db.classroom_submissions.count_documents({"assignment_id": ca["_id"]})
-        assignments.append(doc)
-
-    faculty_cids = list(classes_by_id.keys())
-    resources = []
-    if faculty_cids:
-        for r in db.classroom_resources.find({"classroom_id": {"$in": faculty_cids}}).sort("_id", -1).limit(100):
-            cls = classes_by_id.get(r.get("classroom_id"), {})
-            doc = serialize_doc(r)
-            doc["class_code"] = cls.get("class_code", "")
-            doc["class_name"] = cls.get("class_name", "")
-            resources.append(doc)
+    resource_rows = conn.execute(
+        """SELECT r.id, r.title, r.resource_type, r.file_name, r.file_size, r.created_at,
+                  c.class_code, c.class_name
+           FROM classroom_resources r
+           JOIN classrooms c ON c.id = r.classroom_id
+           WHERE c.faculty_id = ?
+           ORDER BY r.id DESC LIMIT 100""",
+        (faculty_id,),
+    ).fetchall()
 
     return {
-        "vclass_sessions": vclass_sessions,
-        "tests": tests,
-        "quizzes": quizzes,
-        "assignments": assignments,
-        "resources": resources,
+        "vclass_sessions": [dict(r) for r in vclass_rows],
+        "tests": [dict(r) for r in test_rows],
+        "quizzes": [dict(r) for r in quiz_rows],
+        "assignments": [dict(r) for r in assignment_rows],
+        "resources": [dict(r) for r in resource_rows],
     }
 
 
-def get_classroom_data_overview(db, class_id, faculty_id) -> Optional[Dict[str, Any]]:
+def get_classroom_data_overview(conn, class_id: int, faculty_id: int) -> Optional[Dict[str, Any]]:
     """Return classroom metadata and category counts for the selected faculty classroom."""
-    c_oid = to_object_id(class_id)
-    f_oid = to_object_id(faculty_id)
-    if not c_oid or not f_oid:
-        return None
-
-    classroom = db.classrooms.find_one(
-        {"_id": c_oid, "faculty_id": f_oid},
-        {"class_name": 1, "class_code": 1, "created_at": 1},
-    )
+    classroom = conn.execute(
+        "SELECT id, class_name, class_code, created_at FROM classrooms WHERE id = ? AND faculty_id = ?",
+        (class_id, faculty_id),
+    ).fetchone()
     if not classroom:
         return None
 
-    notes_count = (
-        db.classroom_resources.count_documents({"classroom_id": c_oid})
-        + db.revision_notes.count_documents({"classroom_id": c_oid})
-    )
-    test_ids = [t["_id"] for t in db.tests.find({"classroom_id": c_oid}, {"_id": 1})]
-    test_submissions = (
-        db.test_attempts.count_documents({
-            "test_id": {"$in": test_ids},
-            "status": {"$in": ["Submitted", "Evaluated", "Terminated"]},
-        })
-        if test_ids
-        else 0
-    )
+    notes_count = conn.execute(
+        "SELECT COUNT(*) FROM classroom_resources WHERE classroom_id = ?", (class_id,)
+    ).fetchone()[0] + conn.execute(
+        "SELECT COUNT(*) FROM revision_notes WHERE classroom_id = ?", (class_id,)
+    ).fetchone()[0]
 
     counts = {
-        "students": db.classroom_members.count_documents({"classroom_id": c_oid}),
-        "assignments": db.classroom_assignments.count_documents({"classroom_id": c_oid}),
+        "students": conn.execute("SELECT COUNT(*) FROM classroom_members WHERE classroom_id = ?", (class_id,)).fetchone()[0],
+        "assignments": conn.execute("SELECT COUNT(*) FROM classroom_assignments WHERE classroom_id = ?", (class_id,)).fetchone()[0],
         "resources": notes_count,
-        "tests": len(test_ids),
-        "test_submissions": test_submissions,
-        "quizzes": db.quizzes.count_documents({"classroom_id": c_oid}),
-        "vclass_sessions": db.vclass_sessions.count_documents({"classroom_id": c_oid}),
+        "tests": conn.execute("SELECT COUNT(*) FROM tests WHERE classroom_id = ?", (class_id,)).fetchone()[0],
+        "test_submissions": conn.execute(
+            """SELECT COUNT(*) FROM test_attempts ta
+               JOIN tests t ON t.id = ta.test_id
+               WHERE t.classroom_id = ? AND ta.status IN ('Submitted', 'Evaluated', 'Terminated')""",
+            (class_id,),
+        ).fetchone()[0],
+        "quizzes": conn.execute("SELECT COUNT(*) FROM quizzes WHERE classroom_id = ?", (class_id,)).fetchone()[0],
+        "vclass_sessions": conn.execute("SELECT COUNT(*) FROM vclass_sessions WHERE classroom_id = ?", (class_id,)).fetchone()[0],
     }
-    return {"classroom": serialize_doc(classroom), "counts": counts}
+    return {"classroom": dict(classroom), "counts": counts}
 
 
 def clear_classroom_categories(
-    db,
-    class_id,
-    faculty_id,
+    conn,
+    class_id: int,
+    faculty_id: int,
     categories: Iterable[str],
     upload_folder: str,
     socketio=None,
 ) -> Optional[Dict[str, int]]:
     """Clear selected data categories (vclass, quizzes, test_submissions, assignments, resources) for a classroom."""
-    c_oid = to_object_id(class_id)
-    f_oid = to_object_id(faculty_id)
-    if not c_oid or not f_oid:
-        return None
-
-    classroom = db.classrooms.find_one({"_id": c_oid, "faculty_id": f_oid}, {"_id": 1})
+    classroom = conn.execute(
+        "SELECT id FROM classrooms WHERE id = ? AND faculty_id = ?",
+        (class_id, faculty_id),
+    ).fetchone()
     if not classroom:
         return None
 
@@ -390,38 +362,43 @@ def clear_classroom_categories(
     files_to_remove: List[str] = []
 
     if "vclass" in selected:
-        sids = [s["_id"] for s in db.vclass_sessions.find({"classroom_id": c_oid, "faculty_id": f_oid}, {"_id": 1})]
-        removed_vc = delete_vclass_sessions_bulk(db, sids, f_oid, socketio=socketio)
+        sids = [r["id"] for r in conn.execute("SELECT id FROM vclass_sessions WHERE classroom_id = ? AND faculty_id = ?", (class_id, faculty_id)).fetchall()]
+        removed_vc = delete_vclass_sessions_bulk(conn, sids, faculty_id, socketio=socketio)
         summary["vclass"] = len(removed_vc)
 
     if "quizzes" in selected:
-        qids = [q["_id"] for q in db.quizzes.find({"classroom_id": c_oid, "faculty_id": f_oid}, {"_id": 1})]
-        removed_q = delete_quizzes_bulk(db, qids, f_oid)
+        qids = [r["id"] for r in conn.execute("SELECT id FROM quizzes WHERE classroom_id = ? AND faculty_id = ?", (class_id, faculty_id)).fetchall()]
+        removed_q = delete_quizzes_bulk(conn, qids, faculty_id)
         summary["quizzes"] = len(removed_q)
 
     if "test_submissions" in selected:
-        tids = [t["_id"] for t in db.tests.find({"classroom_id": c_oid, "faculty_id": f_oid}, {"_id": 1})]
-        removed_attempts = 0
-        if tids:
-            removed_attempts = db.test_attempts.count_documents({"test_id": {"$in": tids}})
-            db.test_violations.delete_many({"test_id": {"$in": tids}})
-            db.test_answers.delete_many({"test_id": {"$in": tids}})
-            db.test_attempts.delete_many({"test_id": {"$in": tids}})
-        summary["test_submissions"] = removed_attempts
+        with conn:
+            tids = [r["id"] for r in conn.execute("SELECT id FROM tests WHERE classroom_id = ? AND faculty_id = ?", (class_id, faculty_id)).fetchall()]
+            removed_attempts = 0
+            for tid in tids:
+                removed_attempts += conn.execute("SELECT COUNT(*) FROM test_attempts WHERE test_id = ?", (tid,)).fetchone()[0]
+                conn.execute("DELETE FROM test_violations WHERE test_id = ?", (tid,))
+                conn.execute("DELETE FROM test_answers WHERE test_id = ?", (tid,))
+                conn.execute("DELETE FROM test_attempts WHERE test_id = ?", (tid,))
+            summary["test_submissions"] = removed_attempts
 
     if "assignments" in selected:
-        aids = [a["_id"] for a in db.classroom_assignments.find({"classroom_id": c_oid, "faculty_id": f_oid}, {"_id": 1})]
-        removed_a = delete_assignments_bulk(db, aids, f_oid, upload_folder)
+        aids = [r["id"] for r in conn.execute("SELECT id FROM classroom_assignments WHERE classroom_id = ? AND faculty_id = ?", (class_id, faculty_id)).fetchall()]
+        removed_a = delete_assignments_bulk(conn, aids, faculty_id, upload_folder)
         summary["assignments"] = len(removed_a)
 
     if "resources" in selected:
-        rids = [r["_id"] for r in db.classroom_resources.find({"classroom_id": c_oid}, {"_id": 1})]
-        removed_r = delete_resources_bulk(db, rids, f_oid, upload_folder)
-        note_docs = list(db.revision_notes.find({"classroom_id": c_oid}, {"file_path": 1}))
-        for nd in note_docs:
-            if nd.get("file_path"):
-                files_to_remove.append(nd["file_path"])
-        notes_deleted = db.revision_notes.delete_many({"classroom_id": c_oid}).deleted_count
+        rids = [r["id"] for r in conn.execute("SELECT id FROM classroom_resources WHERE classroom_id = ?", (class_id,)).fetchall()]
+        removed_r = delete_resources_bulk(conn, rids, faculty_id, upload_folder)
+        note_files = [
+            r["file_path"]
+            for r in conn.execute("SELECT file_path FROM revision_notes WHERE classroom_id = ?", (class_id,)).fetchall()
+            if r["file_path"]
+        ]
+        files_to_remove.extend(note_files)
+        with conn:
+            notes_deleted = conn.execute("SELECT COUNT(*) FROM revision_notes WHERE classroom_id = ?", (class_id,)).fetchone()[0]
+            conn.execute("DELETE FROM revision_notes WHERE classroom_id = ?", (class_id,))
         summary["resources"] = len(removed_r) + notes_deleted
 
     for fp in files_to_remove:
@@ -432,142 +409,89 @@ def clear_classroom_categories(
 
 # ── Classroom Export (Excel & CSV) ────────────────────────────────────────────
 
-def _fetch_classroom_export_datasets(db, class_id, faculty_id) -> Optional[Dict[str, Any]]:
+def _fetch_classroom_export_datasets(conn, class_id: int, faculty_id: int) -> Optional[Dict[str, Any]]:
     """Collect Students, V-Class Attendance, Test Scores, Quiz Scores, and Assignments for a classroom."""
-    c_oid = to_object_id(class_id)
-    f_oid = to_object_id(faculty_id)
-    if not c_oid or not f_oid:
-        return None
-
-    classroom = db.classrooms.find_one({"_id": c_oid, "faculty_id": f_oid})
+    classroom = conn.execute(
+        """SELECT c.*, u.name AS faculty_name
+           FROM classrooms c
+           JOIN users u ON u.id = c.faculty_id
+           WHERE c.id = ? AND c.faculty_id = ?""",
+        (class_id, faculty_id),
+    ).fetchone()
     if not classroom:
         return None
 
-    faculty_doc = db.users.find_one({"_id": f_oid}, {"name": 1})
-    cls_dict = serialize_doc(classroom)
-    cls_dict["faculty_name"] = faculty_doc.get("name", "") if faculty_doc else ""
+    students = conn.execute(
+        """SELECT u.id AS user_id, u.name, u.email, cm.joined_at, COALESCE(u.current_streak, 0) AS streak
+           FROM classroom_members cm
+           JOIN users u ON u.id = cm.student_id
+           WHERE cm.classroom_id = ?
+           ORDER BY u.name COLLATE NOCASE""",
+        (class_id,),
+    ).fetchall()
 
-    members = list(db.classroom_members.find({"classroom_id": c_oid}))
-    vc_sessions = list(db.vclass_sessions.find({"classroom_id": c_oid}).sort("_id", -1))
-    vc_map = {s["_id"]: s for s in vc_sessions}
-    vc_att_docs = list(db.vclass_attendance.find({"session_id": {"$in": list(vc_map.keys())}})) if vc_map else []
+    vclass_att = conn.execute(
+        """SELECT vs.title AS session_title, vs.started_at, vs.ended_at,
+                  u.id AS user_id, u.name AS student_name, va.status,
+                  va.joined_at, va.left_at, va.warning_count, va.removed_for_violation, va.notes
+           FROM vclass_attendance va
+           JOIN vclass_sessions vs ON vs.id = va.session_id
+           JOIN users u ON u.id = va.student_id
+           WHERE vs.classroom_id = ?
+           ORDER BY vs.id DESC, u.name COLLATE NOCASE""",
+        (class_id,),
+    ).fetchall()
 
-    tests = list(db.tests.find({"classroom_id": c_oid}).sort("_id", -1))
-    test_map = {t["_id"]: t for t in tests}
-    test_attempts = list(db.test_attempts.find({"test_id": {"$in": list(test_map.keys())}})) if test_map else []
+    test_scores = conn.execute(
+        """SELECT t.title AS test_title, t.subject, t.total_marks,
+                  u.id AS user_id, u.name AS student_name, ta.status,
+                  ta.total_score, ta.max_marks, ta.warning_count, ta.ended_at
+           FROM test_attempts ta
+           JOIN tests t ON t.id = ta.test_id
+           JOIN users u ON u.id = ta.student_id
+           WHERE t.classroom_id = ?
+           ORDER BY t.id DESC, u.name COLLATE NOCASE""",
+        (class_id,),
+    ).fetchall()
 
-    quizzes = list(db.quizzes.find({"classroom_id": c_oid}).sort("_id", -1))
-    quiz_map = {q["_id"]: q for q in quizzes}
-    quiz_subs = list(db.quiz_submissions.find({"quiz_id": {"$in": list(quiz_map.keys())}}).sort("submitted_at", -1)) if quiz_map else []
+    quiz_scores = conn.execute(
+        """SELECT q.title AS quiz_title, q.subject,
+                  qs.student_id AS user_id, qs.student_name,
+                  qs.score, qs.correct_answers, qs.total_questions, qs.submitted_at
+           FROM quiz_submissions qs
+           JOIN quizzes q ON q.id = qs.quiz_id
+           WHERE q.classroom_id = ?
+           ORDER BY q.id DESC, qs.submitted_at DESC""",
+        (class_id,),
+    ).fetchall()
 
-    assignments_raw = list(db.classroom_assignments.find({"classroom_id": c_oid}).sort("deadline", 1))
-    sub_by_assign = {
-        s["assignment_id"]: s
-        for s in db.classroom_submissions.find({"classroom_id": c_oid})
-        if s.get("assignment_id")
-    }
-
-    all_sids = list(
-        {m["student_id"] for m in members if m.get("student_id")}
-        | {a["student_id"] for a in vc_att_docs if a.get("student_id")}
-        | {ta["student_id"] for ta in test_attempts if ta.get("student_id")}
-        | {ca["student_id"] for ca in assignments_raw if ca.get("student_id")}
-    )
-    users_by_id = {
-        u["_id"]: u
-        for u in db.users.find({"_id": {"$in": all_sids}}, {"name": 1, "email": 1, "current_streak": 1})
-    }
-
-    students = []
-    for m in members:
-        u = users_by_id.get(m.get("student_id"))
-        if u:
-            students.append({
-                "user_id": str(u["_id"]),
-                "name": u.get("name", ""),
-                "email": u.get("email", ""),
-                "joined_at": m.get("joined_at", ""),
-                "streak": int(u.get("current_streak") or 0),
-            })
-    students.sort(key=lambda x: x["name"].lower())
-
-    vclass_att = []
-    for va in vc_att_docs:
-        vs = vc_map.get(va.get("session_id"), {})
-        u = users_by_id.get(va.get("student_id"), {})
-        vclass_att.append({
-            "session_title": vs.get("title", ""),
-            "started_at": vs.get("started_at", ""),
-            "ended_at": vs.get("ended_at", ""),
-            "user_id": str(va.get("student_id", "")),
-            "student_name": u.get("name", ""),
-            "status": va.get("status", ""),
-            "joined_at": va.get("joined_at", ""),
-            "left_at": va.get("left_at", ""),
-            "warning_count": int(va.get("warning_count") or 0),
-            "removed_for_violation": int(va.get("removed_for_violation") or 0),
-            "notes": va.get("notes", ""),
-        })
-
-    test_scores = []
-    for ta in test_attempts:
-        t = test_map.get(ta.get("test_id"), {})
-        u = users_by_id.get(ta.get("student_id"), {})
-        test_scores.append({
-            "test_title": t.get("title", ""),
-            "subject": t.get("subject", ""),
-            "total_marks": t.get("total_marks", 0),
-            "user_id": str(ta.get("student_id", "")),
-            "student_name": u.get("name", ""),
-            "status": ta.get("status", ""),
-            "total_score": ta.get("total_score", 0),
-            "max_marks": ta.get("max_marks", 0),
-            "warning_count": int(ta.get("warning_count") or 0),
-            "ended_at": ta.get("ended_at", ""),
-        })
-
-    quiz_scores = []
-    for qs in quiz_subs:
-        q = quiz_map.get(qs.get("quiz_id"), {})
-        quiz_scores.append({
-            "quiz_title": q.get("title", ""),
-            "subject": q.get("subject", ""),
-            "user_id": str(qs.get("student_id", "")),
-            "student_name": qs.get("student_name", ""),
-            "score": qs.get("score", 0),
-            "correct_answers": qs.get("correct_answers", 0),
-            "total_questions": qs.get("total_questions", 0),
-            "submitted_at": qs.get("submitted_at", ""),
-        })
-
-    assignments = []
-    for ca in assignments_raw:
-        u = users_by_id.get(ca.get("student_id"), {})
-        cs = sub_by_assign.get(ca["_id"], {})
-        assignments.append({
-            "task_name": ca.get("task_name", ""),
-            "subject": ca.get("subject", ""),
-            "deadline": ca.get("deadline", ""),
-            "user_id": str(ca.get("student_id", "")),
-            "student_name": u.get("name", ""),
-            "status": cs.get("status") or ca.get("status", ""),
-            "submitted_at": cs.get("submitted_at") or "",
-            "grade": cs.get("grade") or "",
-        })
+    assignments = conn.execute(
+        """SELECT ca.task_name, ca.subject, ca.deadline,
+                  u.id AS user_id, u.name AS student_name,
+                  COALESCE(cs.status, ca.status) AS status,
+                  COALESCE(cs.submitted_at, '') AS submitted_at,
+                  COALESCE(cs.grade, '') AS grade
+           FROM classroom_assignments ca
+           JOIN users u ON u.id = ca.student_id
+           LEFT JOIN classroom_submissions cs ON cs.assignment_id = ca.id
+           WHERE ca.classroom_id = ?
+           ORDER BY ca.deadline ASC, u.name COLLATE NOCASE""",
+        (class_id,),
+    ).fetchall()
 
     return {
-        "classroom": cls_dict,
-        "students": students,
-        "vclass_attendance": vclass_att,
-        "test_scores": test_scores,
-        "quiz_scores": quiz_scores,
-        "assignments": assignments,
+        "classroom": dict(classroom),
+        "students": [dict(r) for r in students],
+        "vclass_attendance": [dict(r) for r in vclass_att],
+        "test_scores": [dict(r) for r in test_scores],
+        "quiz_scores": [dict(r) for r in quiz_scores],
+        "assignments": [dict(r) for r in assignments],
     }
 
 
-def export_classroom_xlsx(db, class_id, faculty_id) -> Optional[bytes]:
+def export_classroom_xlsx(conn, class_id: int, faculty_id: int) -> Optional[bytes]:
     """Generate a styled multi-sheet Excel (.xlsx) export of all records for a classroom."""
-    data = _fetch_classroom_export_datasets(db, class_id, faculty_id)
+    data = _fetch_classroom_export_datasets(conn, class_id, faculty_id)
     if not data:
         return None
 
@@ -683,9 +607,9 @@ def export_classroom_xlsx(db, class_id, faculty_id) -> Optional[bytes]:
     return buf.getvalue()
 
 
-def export_classroom_csv(db, class_id, faculty_id) -> Optional[str]:
+def export_classroom_csv(conn, class_id: int, faculty_id: int) -> Optional[str]:
     """Generate a UTF-8 CSV export covering Students, Attendance, Tests, Quizzes, and Assignments."""
-    data = _fetch_classroom_export_datasets(db, class_id, faculty_id)
+    data = _fetch_classroom_export_datasets(conn, class_id, faculty_id)
     if not data:
         return None
 
@@ -742,139 +666,76 @@ def export_classroom_csv(db, class_id, faculty_id) -> Optional[str]:
 
 # ── Student Personal Summary & Exports ────────────────────────────────────────
 
-def get_student_personal_summary(db, student_id) -> Dict[str, Any]:
+def get_student_personal_summary(conn, student_id: int) -> Dict[str, Any]:
     """Build student study summary, official scores, submissions, and cleanup counts."""
-    s_oid = to_object_id(student_id)
-    if not s_oid:
-        return {
-            "streak": {"current_streak": 0, "longest_streak": 0, "last_activity_date": ""},
-            "test_scores": [],
-            "quiz_scores": [],
-            "practice_quizzes": [],
-            "assignments": [],
-            "study_sessions": [],
-            "extra_counts": {
-                "practice_quizzes": 0,
-                "notifications": 0,
-                "official_tests": 0,
-                "official_quizzes": 0,
-                "assignment_submissions": 0,
-            },
-        }
+    user_row = conn.execute(
+        """SELECT name, email, COALESCE(current_streak, 0) AS current_streak,
+                  COALESCE(longest_streak, 0) AS longest_streak,
+                  COALESCE(last_activity_date, '') AS last_activity_date
+           FROM users WHERE id = ?""",
+        (student_id,),
+    ).fetchone()
 
-    user_row = db.users.find_one(
-        {"_id": s_oid},
-        {"name": 1, "email": 1, "current_streak": 1, "longest_streak": 1, "last_activity_date": 1},
-    )
+    test_scores = conn.execute(
+        """SELECT t.id AS test_id, t.title, t.subject, COALESCE(c.class_code, '') AS class_code,
+                  ta.status, ta.total_score, ta.max_marks, ta.ended_at
+           FROM test_attempts ta
+           JOIN tests t ON t.id = ta.test_id
+           LEFT JOIN classrooms c ON c.id = t.classroom_id
+           WHERE ta.student_id = ?
+           ORDER BY ta.id DESC""",
+        (student_id,),
+    ).fetchall()
 
-    attempts = list(db.test_attempts.find({"student_id": s_oid}).sort("_id", -1))
-    test_ids = list({a["test_id"] for a in attempts if a.get("test_id")})
-    tests_map = {t["_id"]: t for t in db.tests.find({"_id": {"$in": test_ids}})} if test_ids else {}
+    quiz_scores = conn.execute(
+        """SELECT q.id AS quiz_id, q.title, q.subject, COALESCE(c.class_code, '') AS class_code,
+                  qs.score, qs.correct_answers, qs.total_questions, qs.submitted_at
+           FROM quiz_submissions qs
+           JOIN quizzes q ON q.id = qs.quiz_id
+           LEFT JOIN classrooms c ON c.id = q.classroom_id
+           WHERE qs.student_id = ?
+           ORDER BY qs.id DESC""",
+        (student_id,),
+    ).fetchall()
 
-    quiz_subs = list(db.quiz_submissions.find({"student_id": s_oid}).sort("_id", -1))
-    quiz_ids = list({qs["quiz_id"] for qs in quiz_subs if qs.get("quiz_id")})
-    quizzes_map = {q["_id"]: q for q in db.quizzes.find({"_id": {"$in": quiz_ids}})} if quiz_ids else {}
+    practice_quizzes = conn.execute(
+        """SELECT id, source_name, total_questions, correct_answers, score, created_at
+           FROM quiz_attempts
+           WHERE user_id = ?
+           ORDER BY id DESC""",
+        (student_id,),
+    ).fetchall()
 
-    ca_docs = list(db.classroom_assignments.find({"student_id": s_oid}).sort("_id", -1))
-    all_cids = list(
-        {t["classroom_id"] for t in tests_map.values() if t.get("classroom_id")}
-        | {q["classroom_id"] for q in quizzes_map.values() if q.get("classroom_id")}
-        | {ca["classroom_id"] for ca in ca_docs if ca.get("classroom_id")}
-    )
-    classes_map = {
-        c["_id"]: c.get("class_code", "")
-        for c in db.classrooms.find({"_id": {"$in": all_cids}}, {"class_code": 1})
-    } if all_cids else {}
+    assignments = conn.execute(
+        """SELECT ca.id AS assignment_id, ca.task_name, ca.subject, ca.deadline, c.class_code,
+                  COALESCE(cs.status, ca.status) AS status,
+                  COALESCE(cs.submitted_at, '') AS submitted_at,
+                  COALESCE(cs.grade, '') AS grade
+           FROM classroom_assignments ca
+           JOIN classrooms c ON c.id = ca.classroom_id
+           LEFT JOIN classroom_submissions cs ON cs.assignment_id = ca.id
+           WHERE ca.student_id = ?
+           ORDER BY ca.id DESC""",
+        (student_id,),
+    ).fetchall()
 
-    test_scores = []
-    for ta in attempts:
-        t = tests_map.get(ta.get("test_id"), {})
-        test_scores.append({
-            "test_id": str(ta.get("test_id", "")),
-            "title": t.get("title", ""),
-            "subject": t.get("subject", ""),
-            "class_code": classes_map.get(t.get("classroom_id"), ""),
-            "status": ta.get("status", ""),
-            "total_score": ta.get("total_score", 0),
-            "max_marks": ta.get("max_marks", 0),
-            "ended_at": ta.get("ended_at", ""),
-        })
-
-    quiz_scores = []
-    for qs in quiz_subs:
-        q = quizzes_map.get(qs.get("quiz_id"), {})
-        quiz_scores.append({
-            "quiz_id": str(qs.get("quiz_id", "")),
-            "title": q.get("title", ""),
-            "subject": q.get("subject", ""),
-            "class_code": classes_map.get(q.get("classroom_id"), ""),
-            "score": qs.get("score", 0),
-            "correct_answers": qs.get("correct_answers", 0),
-            "total_questions": qs.get("total_questions", 0),
-            "submitted_at": qs.get("submitted_at", ""),
-        })
-
-    practice_quizzes = [
-        {
-            "id": str(pq["_id"]),
-            "source_name": pq.get("source_name", ""),
-            "total_questions": pq.get("total_questions", 0),
-            "correct_answers": pq.get("correct_answers", 0),
-            "score": pq.get("score", 0),
-            "created_at": pq.get("created_at", ""),
-        }
-        for pq in db.quiz_attempts.find({"user_id": s_oid}).sort("_id", -1)
-    ]
-
-    ca_ids = [ca["_id"] for ca in ca_docs]
-    subs_by_aid = {
-        s["assignment_id"]: s
-        for s in db.classroom_submissions.find({"assignment_id": {"$in": ca_ids}})
-    } if ca_ids else {}
-
-    assignments = []
-    for ca in ca_docs:
-        cs = subs_by_aid.get(ca["_id"], {})
-        assignments.append({
-            "assignment_id": str(ca["_id"]),
-            "task_name": ca.get("task_name", ""),
-            "subject": ca.get("subject", ""),
-            "deadline": ca.get("deadline", ""),
-            "class_code": classes_map.get(ca.get("classroom_id"), ""),
-            "status": cs.get("status") or ca.get("status", ""),
-            "submitted_at": cs.get("submitted_at") or "",
-            "grade": cs.get("grade") or "",
-        })
-
-    study_sessions = [
-        {
-            "subject": s.get("subject", ""),
-            "hours": s.get("hours", 0),
-            "date": s.get("date", ""),
-        }
-        for s in db.study_sessions.find({"user_id": s_oid}).sort([("date", -1), ("_id", -1)]).limit(100)
-    ]
+    study_sessions = conn.execute(
+        "SELECT subject, hours, date FROM study_sessions WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 100",
+        (student_id,),
+    ).fetchall()
 
     notif_count = (
-        db.notifications.count_documents({"user_id": s_oid})
-        + db.notification_reads.count_documents({"user_id": s_oid})
+        conn.execute("SELECT COUNT(*) FROM notifications WHERE user_id = ?", (student_id,)).fetchone()[0]
+        + conn.execute("SELECT COUNT(*) FROM notification_reads WHERE user_id = ?", (student_id,)).fetchone()[0]
     )
 
-    streak_dict = {
-        "name": user_row.get("name", "") if user_row else "",
-        "email": user_row.get("email", "") if user_row else "",
-        "current_streak": int((user_row or {}).get("current_streak") or 0),
-        "longest_streak": int((user_row or {}).get("longest_streak") or 0),
-        "last_activity_date": (user_row or {}).get("last_activity_date") or "",
-    }
-
     return {
-        "streak": streak_dict,
-        "test_scores": test_scores,
-        "quiz_scores": quiz_scores,
-        "practice_quizzes": practice_quizzes,
-        "assignments": assignments,
-        "study_sessions": study_sessions,
+        "streak": dict(user_row) if user_row else {"current_streak": 0, "longest_streak": 0, "last_activity_date": ""},
+        "test_scores": [dict(r) for r in test_scores],
+        "quiz_scores": [dict(r) for r in quiz_scores],
+        "practice_quizzes": [dict(r) for r in practice_quizzes],
+        "assignments": [dict(r) for r in assignments],
+        "study_sessions": [dict(r) for r in study_sessions],
         "extra_counts": {
             "practice_quizzes": len(practice_quizzes),
             "notifications": notif_count,
@@ -885,24 +746,17 @@ def get_student_personal_summary(db, student_id) -> Dict[str, Any]:
     }
 
 
-def export_student_data_json(db, student_id) -> Dict[str, Any]:
+def export_student_data_json(conn, student_id: int) -> Dict[str, Any]:
     """Return a JSON-serializable dictionary of a student's study history, scores, and streak."""
-    s_oid = to_object_id(student_id)
-    summary = get_student_personal_summary(db, student_id)
-    tasks = [
-        {
-            "task_name": t.get("task_name", ""),
-            "subject": t.get("subject", ""),
-            "deadline": t.get("deadline", ""),
-            "status": t.get("status", ""),
-            "created_at": t.get("created_at", ""),
-        }
-        for t in (db.tasks.find({"user_id": s_oid}).sort("deadline", 1) if s_oid else [])
-    ]
+    summary = get_student_personal_summary(conn, student_id)
+    tasks = conn.execute(
+        "SELECT task_name, subject, deadline, status, created_at FROM tasks WHERE user_id = ? ORDER BY deadline",
+        (student_id,),
+    ).fetchall()
     return {
         "streak_summary": summary["streak"],
         "study_sessions": summary["study_sessions"],
-        "planner_tasks": tasks,
+        "planner_tasks": [dict(t) for t in tasks],
         "official_test_scores": summary["test_scores"],
         "official_quiz_scores": summary["quiz_scores"],
         "personal_practice_quizzes": summary["practice_quizzes"],
@@ -910,9 +764,9 @@ def export_student_data_json(db, student_id) -> Dict[str, Any]:
     }
 
 
-def export_student_data_csv(db, student_id) -> str:
+def export_student_data_csv(conn, student_id: int) -> str:
     """Return a structured UTF-8 CSV of a student's streak summary, study history, scores, and submissions."""
-    payload = export_student_data_json(db, student_id)
+    payload = export_student_data_json(conn, student_id)
     out = io.StringIO()
     writer = csv.writer(out)
 

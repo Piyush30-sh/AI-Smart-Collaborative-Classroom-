@@ -3292,9 +3292,9 @@
   }
 </script>
 <script id="classroomFeatureConfig" type="application/json">{{ {
-  "classId": (selected_classroom.id|string if selected_classroom else ""),
+  "classId": (selected_classroom.id|int if selected_classroom else 0),
   "classCode": (selected_classroom.class_code if selected_classroom else ""),
-  "userId": (session.user_id|string if session.user_id else ""),
+  "userId": (session.user_id|int if session.user_id else 0),
   "userType": user_type,
   "unreadResourcesCount": (unread_resources_count|default(0)|int)
 } | tojson }}</script>

@@ -10,7 +10,7 @@ from werkzeug.utils import secure_filename
 
 from classroom_app.auth_utils import login_required
 from classroom_app.config import BASE_DIR
-from classroom_app.database import get_db, now_str
+from classroom_app.database import get_db
 from classroom_app.router import Router
 from classroom_app.services.quiz_service import (
     build_quiz_questions,
@@ -19,7 +19,6 @@ from classroom_app.services.quiz_service import (
     fetch_quiz_attempts,
     quiz_txt_response,
 )
-from classroom_app.utils.mongo_helpers import serialize_doc, serialize_list, to_object_id
 
 router = Router("quizzes")
 
@@ -36,9 +35,9 @@ def _call_build_quiz_questions(text: str, limit: int = 50):
 @router.route("/quiz", methods=["GET", "POST"])
 @login_required
 def quiz():
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     user_type = session.get("user_type", "student")
-    db = get_db()
+    conn = get_db()
 
     quiz_questions = None
     quiz_results = None
@@ -118,17 +117,28 @@ def quiz():
                     })
 
                 score = round((correct_count / total) * 100) if total else 0
-                inserted = db.quiz_attempts.insert_one({
-                    "user_id": uid,
-                    "source_name": source_name or "",
-                    "total_questions": total,
-                    "correct_answers": correct_count,
-                    "score": score,
-                    "quiz_data": json.dumps(quiz_questions),
-                    "quiz_results": json.dumps(quiz_results),
-                    "created_at": now_str(),
-                })
-                attempt_id = str(inserted.inserted_id)
+                quiz_results_payload = json.dumps(quiz_results)
+                quiz_data_payload = json.dumps(quiz_questions)
+
+                cursor = conn.execute(
+                    """
+                    INSERT INTO quiz_attempts (
+                        user_id, source_name, total_questions, correct_answers, score,
+                        quiz_data, quiz_results
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uid,
+                        source_name,
+                        total,
+                        correct_count,
+                        score,
+                        quiz_data_payload,
+                        quiz_results_payload,
+                    ),
+                )
+                attempt_id = cursor.lastrowid
+                conn.commit()
                 quiz_history = fetch_quiz_attempts(uid)
                 session.pop("quiz_draft", None)
                 flash(f"You scored {correct_count}/{total} ({score}%).", "info")
@@ -148,67 +158,79 @@ def quiz():
                     source_name=source_name,
                 )
                 filename = f"quiz_export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+                conn.close()
                 return quiz_txt_response(filename, txt_bytes)
 
     if user_type == "faculty":
-        raw_classes = list(db.classrooms.find({"faculty_id": uid}, {"class_name": 1, "class_code": 1}).sort("class_name", 1))
-        faculty_classrooms = serialize_list(raw_classes)
-        c_map = {c["_id"]: c.get("class_name", "") for c in raw_classes}
+        faculty_classrooms = conn.execute(
+            "SELECT id, class_name, class_code FROM classrooms WHERE faculty_id = ? ORDER BY class_name ASC",
+            (uid,),
+        ).fetchall()
 
-        raw_quizzes = list(db.quizzes.find({"faculty_id": uid}).sort("_id", -1))
-        for q_doc in raw_quizzes:
-            fq = serialize_doc(q_doc)
-            fq["class_name"] = c_map.get(q_doc.get("classroom_id"), "")
-            subs = list(db.quiz_submissions.find({"quiz_id": q_doc["_id"]}, {"score": 1}))
-            fq["submissions_count"] = len(subs)
-            fq["avg_score"] = round(sum(s.get("score", 0) for s in subs) / len(subs), 1) if subs else None
-            fq["max_score"] = max((s.get("score", 0) for s in subs), default=None)
+        faculty_quizzes_rows = conn.execute(
+            """
+            SELECT q.id, q.faculty_id, q.classroom_id, q.title, q.subject, q.description,
+                   q.duration_minutes, q.status, q.quiz_data, q.started_at, q.created_at,
+                   c.class_name,
+                   (SELECT COUNT(*) FROM quiz_submissions qs WHERE qs.quiz_id = q.id) as submissions_count,
+                   (SELECT ROUND(AVG(qs.score), 1) FROM quiz_submissions qs WHERE qs.quiz_id = q.id) as avg_score,
+                   (SELECT MAX(qs.score) FROM quiz_submissions qs WHERE qs.quiz_id = q.id) as max_score
+            FROM quizzes q
+            LEFT JOIN classrooms c ON q.classroom_id = c.id
+            WHERE q.faculty_id = ?
+            ORDER BY q.id DESC
+            """,
+            (uid,),
+        ).fetchall()
+        faculty_quizzes = [dict(row) for row in faculty_quizzes_rows]
+        for fq in faculty_quizzes:
             try:
-                data_list = json.loads(fq.get("quiz_data") or "[]")
+                data_list = json.loads(fq["quiz_data"])
                 fq["question_count"] = len(data_list) if isinstance(data_list, list) else 0
             except Exception:
                 fq["question_count"] = 0
-            faculty_quizzes.append(fq)
 
         view_quiz_id = request.args.get("view_quiz") or request.args.get("view_results")
-        vq_oid = to_object_id(view_quiz_id) if view_quiz_id else None
-        if vq_oid:
+        if view_quiz_id:
             try:
-                q_row = db.quizzes.find_one({"_id": vq_oid, "faculty_id": uid})
+                vq_id = int(view_quiz_id)
+                q_row = conn.execute(
+                    """SELECT q.*, c.class_name, u.name as faculty_name
+                       FROM quizzes q
+                       LEFT JOIN classrooms c ON q.classroom_id = c.id
+                       LEFT JOIN users u ON u.id = q.faculty_id
+                       WHERE q.id = ? AND q.faculty_id = ?""",
+                    (vq_id, uid),
+                ).fetchone()
                 if q_row:
-                    selected_quiz = serialize_doc(q_row)
-                    cls_doc = db.classrooms.find_one({"_id": q_row.get("classroom_id")}, {"class_name": 1}) if q_row.get("classroom_id") else None
-                    fac_doc = db.users.find_one({"_id": q_row.get("faculty_id")}, {"name": 1})
-                    selected_quiz["class_name"] = cls_doc.get("class_name", "") if cls_doc else ""
-                    selected_quiz["faculty_name"] = fac_doc.get("name", "") if fac_doc else ""
+                    selected_quiz = dict(q_row)
                     try:
-                        selected_quiz["parsed_data"] = json.loads(selected_quiz.get("quiz_data") or "[]")
+                        selected_quiz["parsed_data"] = json.loads(selected_quiz["quiz_data"])
                     except Exception:
                         selected_quiz["parsed_data"] = []
 
-                    subs = list(
-                        db.quiz_submissions.find({"quiz_id": vq_oid}).sort([("score", -1), ("submitted_at", 1)])
-                    )
-                    s_uids = list({s["student_id"] for s in subs if s.get("student_id")})
-                    u_map = {
-                        u["_id"]: u
-                        for u in db.users.find({"_id": {"$in": s_uids}}, {"name": 1, "email": 1, "avatar": 1})
-                    } if s_uids else {}
-
-                    selected_quiz_results = []
+                    subs = conn.execute(
+                        """SELECT qs.id, qs.quiz_id, qs.student_id, qs.classroom_id,
+                                  qs.score, qs.correct_answers, qs.total_questions,
+                                  qs.answers_json, qs.results_json, qs.submitted_at,
+                                  COALESCE(u.name,  qs.student_name)  AS student_name,
+                                  COALESCE(u.email, qs.student_email) AS student_email,
+                                  u.avatar
+                           FROM quiz_submissions qs
+                           LEFT JOIN users u ON qs.student_id = u.id
+                           WHERE qs.quiz_id = ?
+                           ORDER BY qs.score DESC, qs.submitted_at ASC""",
+                        (vq_id,),
+                    ).fetchall()
+                    selected_quiz_results = [dict(s) for s in subs]
                     quiz_questions_map = {}
-                    if isinstance(selected_quiz.get("parsed_data"), list):
+                    if selected_quiz and isinstance(selected_quiz.get("parsed_data"), list):
                         for q_idx_item, q_item in enumerate(selected_quiz["parsed_data"]):
                             quiz_questions_map[q_idx_item] = q_item
 
-                    for s_doc in subs:
-                        s = serialize_doc(s_doc)
-                        u = u_map.get(s_doc.get("student_id"), {})
-                        s["student_name"] = u.get("name") or s.get("student_name", "")
-                        s["student_email"] = u.get("email") or s.get("student_email", "")
-                        s["avatar"] = u.get("avatar", "")
+                    for s in selected_quiz_results:
                         try:
-                            s["parsed_results"] = json.loads(s.get("results_json") or "[]")
+                            s["parsed_results"] = json.loads(s["results_json"])
                         except Exception:
                             s["parsed_results"] = []
 
@@ -237,60 +259,58 @@ def quiz():
                         for r_idx, r_item in enumerate(s["parsed_results"]):
                             if not r_item.get("options") and r_idx in quiz_questions_map:
                                 r_item["options"] = quiz_questions_map[r_idx].get("options", [])
-                        selected_quiz_results.append(s)
             except Exception as e:
                 current_app.logger.error(f"[quiz view_results] Error loading results for quiz {view_quiz_id}: {e}\n{traceback.format_exc()}")
 
     else:
-        my_cids = [m["classroom_id"] for m in db.classroom_members.find({"student_id": uid}, {"classroom_id": 1})]
-        live_rows = list(
-            db.quizzes.find({
-                "status": "active",
-                "$or": [{"classroom_id": None}, *([{"classroom_id": {"$in": my_cids}}] if my_cids else [])],
-            }).sort("_id", -1)
-        )
-        my_subs = list(db.quiz_submissions.find({"student_id": uid}).sort("_id", -1))
-        my_sub_by_qid = {s["quiz_id"]: s for s in my_subs if s.get("quiz_id")}
-
-        all_q_cids = list(
-            {q["classroom_id"] for q in live_rows if q.get("classroom_id")}
-            | {s["classroom_id"] for s in my_subs if s.get("classroom_id")}
-        )
-        all_q_fids = list({q["faculty_id"] for q in live_rows if q.get("faculty_id")})
-        sub_qids = list({s["quiz_id"] for s in my_subs if s.get("quiz_id")})
-        sub_quizzes_map = {q["_id"]: q for q in db.quizzes.find({"_id": {"$in": sub_qids}})} if sub_qids else {}
-        all_q_fids.extend([q["faculty_id"] for q in sub_quizzes_map.values() if q.get("faculty_id")])
-        all_q_cids.extend([q["classroom_id"] for q in sub_quizzes_map.values() if q.get("classroom_id")])
-
-        c_map = {c["_id"]: c.get("class_name", "") for c in db.classrooms.find({"_id": {"$in": list(set(all_q_cids))}}, {"class_name": 1})} if all_q_cids else {}
-        f_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": list(set(all_q_fids))}}, {"name": 1})} if all_q_fids else {}
-
-        for r in live_rows:
-            alq = serialize_doc(r)
-            alq["class_name"] = c_map.get(r.get("classroom_id"), "")
-            alq["faculty_name"] = f_map.get(r.get("faculty_id"), "")
-            my_sub = my_sub_by_qid.get(r["_id"])
-            alq["my_score"] = my_sub.get("score") if my_sub else None
-            alq["my_submission_id"] = str(my_sub["_id"]) if my_sub else None
+        live_rows = conn.execute(
+            """
+            SELECT q.id, q.faculty_id, q.classroom_id, q.title, q.subject, q.description,
+                   q.duration_minutes, q.status, q.started_at, q.created_at, q.quiz_data,
+                   c.class_name, u.name as faculty_name,
+                   (SELECT qs.score FROM quiz_submissions qs WHERE qs.quiz_id = q.id AND qs.student_id = ?) as my_score,
+                   (SELECT qs.id FROM quiz_submissions qs WHERE qs.quiz_id = q.id AND qs.student_id = ?) as my_submission_id
+            FROM quizzes q
+            JOIN users u ON q.faculty_id = u.id
+            LEFT JOIN classrooms c ON q.classroom_id = c.id
+            WHERE q.status = 'active'
+              AND (q.classroom_id IS NULL OR q.classroom_id IN (
+                  SELECT classroom_id FROM classroom_members WHERE student_id = ?
+              ))
+            ORDER BY q.id DESC
+            """,
+            (uid, uid, uid),
+        ).fetchall()
+        active_live_quizzes = [dict(r) for r in live_rows]
+        for alq in active_live_quizzes:
             try:
-                data_list = json.loads(alq.get("quiz_data") or "[]")
+                data_list = json.loads(alq["quiz_data"])
                 alq["question_count"] = len(data_list) if isinstance(data_list, list) else 0
             except Exception:
                 alq["question_count"] = 0
-            active_live_quizzes.append(alq)
 
-        for s_doc in my_subs:
-            s = serialize_doc(s_doc)
-            q_doc = sub_quizzes_map.get(s_doc.get("quiz_id"), {})
-            s["quiz_title"] = q_doc.get("title", "")
-            s["subject"] = q_doc.get("subject", "")
-            s["class_name"] = c_map.get(q_doc.get("classroom_id"), "")
-            s["faculty_name"] = f_map.get(q_doc.get("faculty_id"), "")
+        sub_rows = conn.execute(
+            """
+            SELECT qs.id, qs.quiz_id, qs.score, qs.correct_answers, qs.total_questions,
+                   qs.submitted_at, qs.results_json,
+                   q.title as quiz_title, q.subject, c.class_name, u.name as faculty_name
+            FROM quiz_submissions qs
+            JOIN quizzes q ON qs.quiz_id = q.id
+            JOIN users u ON q.faculty_id = u.id
+            LEFT JOIN classrooms c ON q.classroom_id = c.id
+            WHERE qs.student_id = ?
+            ORDER BY qs.id DESC
+            """,
+            (uid,),
+        ).fetchall()
+        student_live_submissions = [dict(r) for r in sub_rows]
+        for s in student_live_submissions:
             try:
-                s["parsed_results"] = json.loads(s.get("results_json") or "[]")
+                s["parsed_results"] = json.loads(s["results_json"])
             except Exception:
                 s["parsed_results"] = []
-            student_live_submissions.append(s)
+
+    conn.close()
 
     return render_template(
         "quiz.html",
@@ -315,7 +335,7 @@ def quiz():
 @router.route("/quiz/create", methods=["POST"])
 @login_required
 def quiz_create():
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     if session.get("user_type") != "faculty":
         return jsonify({"status": "error", "message": "Only faculty members can create quizzes."}), 403
 
@@ -332,7 +352,7 @@ def quiz_create():
     subject = (data.get("subject") or "").strip()
     description = (data.get("description") or "").strip()
     raw_class_id = data.get("classroom_id")
-    classroom_id = to_object_id(raw_class_id) if raw_class_id else None
+    classroom_id = int(raw_class_id) if raw_class_id and str(raw_class_id).isdigit() else None
 
     try:
         duration_minutes = int(data.get("duration_minutes") or 0)
@@ -424,22 +444,31 @@ def quiz_create():
         flash("Please add at least one question to the quiz.", "warning")
         return redirect(url_for("quiz"))
 
-    started_at = now_str() if status == "active" else None
+    started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S") if status == "active" else None
 
-    db = get_db()
-    inserted = db.quizzes.insert_one({
-        "faculty_id": uid,
-        "classroom_id": classroom_id,
-        "title": title,
-        "subject": subject,
-        "description": description,
-        "duration_minutes": duration_minutes,
-        "status": status,
-        "quiz_data": json.dumps(questions),
-        "started_at": started_at,
-        "created_at": now_str(),
-    })
-    quiz_id = str(inserted.inserted_id)
+    conn = get_db()
+    cursor = conn.execute(
+        """
+        INSERT INTO quizzes (
+            faculty_id, classroom_id, title, subject, description,
+            duration_minutes, status, quiz_data, started_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            uid,
+            classroom_id,
+            title,
+            subject,
+            description,
+            duration_minutes,
+            status,
+            json.dumps(questions),
+            started_at,
+        ),
+    )
+    quiz_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
 
     if is_json:
         return jsonify({
@@ -453,28 +482,31 @@ def quiz_create():
     return redirect(url_for("quiz"))
 
 
-@router.route("/quiz/<quiz_id>/status", methods=["POST"])
+@router.route("/quiz/<int:quiz_id>/status", methods=["POST"])
 @login_required
 def quiz_toggle_status(quiz_id):
-    uid = to_object_id(session["user_id"])
+    uid = session["user_id"]
     if session.get("user_type") != "faculty":
         return jsonify({"status": "error", "message": "Unauthorized"}), 403
 
-    q_oid = to_object_id(quiz_id)
     data = request.get_json(silent=True) if request.is_json else request.form
     new_status = (data.get("status") or "active").strip().lower()
     if new_status not in ("draft", "active", "ended"):
         new_status = "active"
 
-    db = get_db()
-    quiz_row = db.quizzes.find_one({"_id": q_oid, "faculty_id": uid}, {"title": 1}) if q_oid else None
+    conn = get_db()
+    quiz_row = conn.execute("SELECT id, title FROM quizzes WHERE id = ? AND faculty_id = ?", (quiz_id, uid)).fetchone()
     if not quiz_row:
+        conn.close()
         return jsonify({"status": "error", "message": "Quiz not found"}), 404
 
-    update_fields = {"status": new_status}
-    if new_status == "active":
-        update_fields["started_at"] = now_str()
-    db.quizzes.update_one({"_id": q_oid}, {"$set": update_fields})
+    started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S") if new_status == "active" else None
+    if started_at:
+        conn.execute("UPDATE quizzes SET status = ?, started_at = ? WHERE id = ?", (new_status, started_at, quiz_id))
+    else:
+        conn.execute("UPDATE quizzes SET status = ? WHERE id = ?", (new_status, quiz_id))
+    conn.commit()
+    conn.close()
 
     if request.is_json:
         return jsonify({
@@ -487,17 +519,18 @@ def quiz_toggle_status(quiz_id):
     return redirect(url_for("quiz"))
 
 
-@router.route("/quiz/<quiz_id>/delete", methods=["POST"])
+@router.route("/quiz/<int:quiz_id>/delete", methods=["POST"])
 @login_required
 def quiz_delete(quiz_id):
     uid = session["user_id"]
     if session.get("user_type") != "faculty":
         return jsonify({"status": "error", "message": "Unauthorized"}), 403
 
-    db = get_db()
+    conn = get_db()
     from classroom_app.services.settings_service import delete_quizzes_bulk
 
-    deleted = delete_quizzes_bulk(db, [quiz_id], uid)
+    deleted = delete_quizzes_bulk(conn, [quiz_id], uid)
+    conn.close()
     if not deleted:
         flash("Quiz not found.", "danger")
         return redirect(url_for("quiz"))
@@ -506,35 +539,43 @@ def quiz_delete(quiz_id):
     return redirect(url_for("quiz"))
 
 
-@router.route("/quiz/take/<quiz_id>", methods=["GET"])
+@router.route("/quiz/take/<int:quiz_id>", methods=["GET"])
 @login_required
 def quiz_take(quiz_id):
-    uid = to_object_id(session["user_id"])
-    q_oid = to_object_id(quiz_id)
-    db = get_db()
+    uid = session["user_id"]
+    conn = get_db()
 
-    quiz_row = db.quizzes.find_one({"_id": q_oid}) if q_oid else None
+    quiz_row = conn.execute(
+        """SELECT q.*, c.class_name, u.name as faculty_name
+           FROM quizzes q
+           JOIN users u ON q.faculty_id = u.id
+           LEFT JOIN classrooms c ON q.classroom_id = c.id
+           WHERE q.id = ?""",
+        (quiz_id,),
+    ).fetchone()
+
     if not quiz_row:
+        conn.close()
         flash("Quiz not found or has been removed.", "danger")
         return redirect(url_for("quiz"))
 
-    quiz_data = serialize_doc(quiz_row)
-    cls_doc = db.classrooms.find_one({"_id": quiz_row.get("classroom_id")}, {"class_name": 1}) if quiz_row.get("classroom_id") else None
-    fac_doc = db.users.find_one({"_id": quiz_row.get("faculty_id")}, {"name": 1})
-    quiz_data["class_name"] = cls_doc.get("class_name", "") if cls_doc else ""
-    quiz_data["faculty_name"] = fac_doc.get("name", "") if fac_doc else ""
-
+    quiz_data = dict(quiz_row)
     try:
-        raw_questions = json.loads(quiz_data.get("quiz_data") or "[]")
+        raw_questions = json.loads(quiz_data["quiz_data"])
     except Exception:
         raw_questions = []
 
-    existing_sub = db.quiz_submissions.find_one({"quiz_id": q_oid, "student_id": uid})
+    existing_sub = conn.execute(
+        "SELECT * FROM quiz_submissions WHERE quiz_id = ? AND student_id = ?",
+        (quiz_id, uid),
+    ).fetchone()
+    conn.close()
+
     sub_dict = None
     if existing_sub:
-        sub_dict = serialize_doc(existing_sub)
+        sub_dict = dict(existing_sub)
         try:
-            sub_dict["parsed_results"] = json.loads(sub_dict.get("results_json") or "[]")
+            sub_dict["parsed_results"] = json.loads(sub_dict["results_json"])
         except Exception:
             sub_dict["parsed_results"] = []
 
@@ -555,28 +596,37 @@ def quiz_take(quiz_id):
     )
 
 
-@router.route("/quiz/submit/<quiz_id>", methods=["POST"])
+@router.route("/quiz/submit/<int:quiz_id>", methods=["POST"])
 @login_required
 def quiz_submit_live(quiz_id):
-    uid = to_object_id(session["user_id"])
-    q_oid = to_object_id(quiz_id)
-    db = get_db()
+    uid = session["user_id"]
+    conn = get_db()
 
-    quiz_row = db.quizzes.find_one({"_id": q_oid}) if q_oid else None
+    quiz_row = conn.execute(
+        """SELECT q.*, c.class_name, u.name as faculty_name
+           FROM quizzes q
+           JOIN users u ON q.faculty_id = u.id
+           LEFT JOIN classrooms c ON q.classroom_id = c.id
+           WHERE q.id = ?""",
+        (quiz_id,),
+    ).fetchone()
+
     if not quiz_row:
+        conn.close()
         if request.is_json:
             return jsonify({"status": "error", "message": "Quiz not found."}), 404
         flash("Quiz not found.", "danger")
         return redirect(url_for("quiz"))
 
-    if quiz_row.get("status") != "active":
+    if quiz_row["status"] != "active":
+        conn.close()
         if request.is_json:
             return jsonify({"status": "error", "message": "This quiz is no longer active."}), 400
         flash("This quiz is no longer accepting submissions.", "warning")
         return redirect(url_for("quiz"))
 
     try:
-        stored_questions = json.loads(quiz_row.get("quiz_data") or "[]")
+        stored_questions = json.loads(quiz_row["quiz_data"])
     except Exception:
         stored_questions = []
 
@@ -621,36 +671,51 @@ def quiz_submit_live(quiz_id):
 
     score = round((correct_count / total) * 100) if total else 0
 
-    student_row = db.users.find_one({"_id": uid}, {"name": 1, "email": 1})
+    student_row = conn.execute("SELECT name, email FROM users WHERE id = ?", (uid,)).fetchone()
     student_name = student_row["name"] if student_row else session.get("user_name", "Student")
     student_email = student_row["email"] if student_row else session.get("user_email", "")
 
-    ts = now_str()
-    inserted = db.quiz_submissions.insert_one({
-        "quiz_id": q_oid,
-        "student_id": uid,
-        "student_name": student_name,
-        "student_email": student_email,
-        "classroom_id": quiz_row.get("classroom_id"),
-        "score": score,
-        "correct_answers": correct_count,
-        "total_questions": total,
-        "answers_json": json.dumps(answers_map),
-        "results_json": json.dumps(results),
-        "submitted_at": ts,
-    })
-    submission_id = str(inserted.inserted_id)
+    cursor = conn.execute(
+        """
+        INSERT INTO quiz_submissions (
+            quiz_id, student_id, student_name, student_email, classroom_id,
+            score, correct_answers, total_questions, answers_json, results_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            quiz_id,
+            uid,
+            student_name,
+            student_email,
+            quiz_row["classroom_id"],
+            score,
+            correct_count,
+            total,
+            json.dumps(answers_map),
+            json.dumps(results),
+        ),
+    )
+    submission_id = cursor.lastrowid
 
-    db.quiz_attempts.insert_one({
-        "user_id": uid,
-        "source_name": f"Live Quiz: {quiz_row['title']}",
-        "total_questions": total,
-        "correct_answers": correct_count,
-        "score": score,
-        "quiz_data": quiz_row.get("quiz_data", "[]"),
-        "quiz_results": json.dumps(results),
-        "created_at": ts,
-    })
+    conn.execute(
+        """
+        INSERT INTO quiz_attempts (
+            user_id, source_name, total_questions, correct_answers, score,
+            quiz_data, quiz_results
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            uid,
+            f"Live Quiz: {quiz_row['title']}",
+            total,
+            correct_count,
+            score,
+            quiz_row["quiz_data"],
+            json.dumps(results),
+        ),
+    )
+    conn.commit()
+    conn.close()
 
     if is_json:
         return jsonify({
@@ -664,23 +729,37 @@ def quiz_submit_live(quiz_id):
         })
 
     flash(f"Quiz submitted! You scored {correct_count}/{total} ({score}%).", "success")
-    return redirect(url_for("quiz_take", quiz_id=str(q_oid)))
+    return redirect(url_for("quiz_take", quiz_id=quiz_id))
 
 
-@router.route("/api/quiz/<quiz_id>/results", methods=["GET"])
+@router.route("/api/quiz/<int:quiz_id>/results", methods=["GET"])
 @login_required
 def api_quiz_results(quiz_id):
-    uid = to_object_id(session["user_id"])
-    q_oid = to_object_id(quiz_id)
-    db = get_db()
+    uid = session["user_id"]
+    conn = get_db()
 
-    quiz_row = db.quizzes.find_one({"_id": q_oid, "faculty_id": uid}) if q_oid else None
+    quiz_row = conn.execute(
+        "SELECT * FROM quizzes WHERE id = ? AND faculty_id = ?",
+        (quiz_id, uid),
+    ).fetchone()
+
     if not quiz_row:
+        conn.close()
         return jsonify({"status": "error", "message": "Quiz not found or unauthorized"}), 404
 
-    subs = list(db.quiz_submissions.find({"quiz_id": q_oid}).sort([("score", -1), ("submitted_at", 1)]))
-    s_uids = list({s["student_id"] for s in subs if s.get("student_id")})
-    u_map = {u["_id"]: u for u in db.users.find({"_id": {"$in": s_uids}}, {"avatar": 1})} if s_uids else {}
+    subs = conn.execute(
+        """
+        SELECT qs.id, qs.student_id, qs.student_name, qs.student_email,
+               qs.score, qs.correct_answers, qs.total_questions,
+               qs.results_json, qs.submitted_at, u.avatar
+        FROM quiz_submissions qs
+        JOIN users u ON qs.student_id = u.id
+        WHERE qs.quiz_id = ?
+        ORDER BY qs.score DESC, qs.submitted_at ASC
+        """,
+        (quiz_id,),
+    ).fetchall()
+    conn.close()
 
     submission_list = []
     total_score = 0
@@ -688,7 +767,7 @@ def api_quiz_results(quiz_id):
     passed_count = 0
 
     for s in subs:
-        sc = s.get("score", 0)
+        sc = s["score"]
         total_score += sc
         if sc > highest_score:
             highest_score = sc
@@ -696,21 +775,20 @@ def api_quiz_results(quiz_id):
             passed_count += 1
 
         try:
-            parsed_res = json.loads(s.get("results_json") or "[]")
+            parsed_res = json.loads(s["results_json"])
         except Exception:
             parsed_res = []
 
-        u = u_map.get(s.get("student_id"), {})
         submission_list.append({
-            "id": str(s["_id"]),
-            "student_id": str(s.get("student_id", "")),
-            "student_name": s.get("student_name", ""),
-            "student_email": s.get("student_email", ""),
+            "id": s["id"],
+            "student_id": s["student_id"],
+            "student_name": s["student_name"],
+            "student_email": s["student_email"],
             "score": sc,
-            "correct_answers": s.get("correct_answers", 0),
-            "total_questions": s.get("total_questions", 0),
-            "submitted_at": s.get("submitted_at", ""),
-            "avatar": u.get("avatar") or "",
+            "correct_answers": s["correct_answers"],
+            "total_questions": s["total_questions"],
+            "submitted_at": s["submitted_at"],
+            "avatar": s["avatar"] or "",
             "results": parsed_res,
         })
 
@@ -720,9 +798,9 @@ def api_quiz_results(quiz_id):
 
     return jsonify({
         "status": "ok",
-        "quiz_id": str(q_oid),
-        "title": quiz_row.get("title", ""),
-        "status_code": quiz_row.get("status", "draft"),
+        "quiz_id": quiz_id,
+        "title": quiz_row["title"],
+        "status_code": quiz_row["status"],
         "total_submissions": count,
         "average_score": avg_score,
         "highest_score": highest_score,
@@ -731,28 +809,39 @@ def api_quiz_results(quiz_id):
     })
 
 
-@router.route("/quiz/export/results/<quiz_id>")
+@router.route("/quiz/export/results/<int:quiz_id>")
 @login_required
 def quiz_export_results(quiz_id):
-    uid = to_object_id(session["user_id"])
-    q_oid = to_object_id(quiz_id)
-    db = get_db()
+    uid = session["user_id"]
+    conn = get_db()
 
-    quiz_row = db.quizzes.find_one({"_id": q_oid, "faculty_id": uid}) if q_oid else None
+    quiz_row = conn.execute(
+        """SELECT q.*, c.class_name FROM quizzes q
+           LEFT JOIN classrooms c ON q.classroom_id = c.id
+           WHERE q.id = ? AND q.faculty_id = ?""",
+        (quiz_id, uid),
+    ).fetchone()
+
     if not quiz_row:
+        conn.close()
         flash("Quiz not found.", "danger")
         return redirect(url_for("quiz"))
 
-    cls_doc = db.classrooms.find_one({"_id": quiz_row.get("classroom_id")}, {"class_name": 1}) if quiz_row.get("classroom_id") else None
-    subs = list(db.quiz_submissions.find({"quiz_id": q_oid}).sort([("score", -1), ("submitted_at", 1)]))
-    s_uids = list({s["student_id"] for s in subs if s.get("student_id")})
-    u_map = {u["_id"]: u for u in db.users.find({"_id": {"$in": s_uids}}, {"name": 1, "email": 1})} if s_uids else {}
+    subs = conn.execute(
+        """SELECT qs.*, u.name as student_name, u.email as student_email
+           FROM quiz_submissions qs
+           JOIN users u ON qs.student_id = u.id
+           WHERE qs.quiz_id = ?
+           ORDER BY qs.score DESC, qs.submitted_at ASC""",
+        (quiz_id,),
+    ).fetchall()
+    conn.close()
 
     lines = [
         "=" * 60,
         f"QUIZ RESULTS REPORT: {quiz_row['title'].upper()}",
-        f"Subject: {quiz_row.get('subject') or 'General'}",
-        f"Classroom: {cls_doc.get('class_name') if cls_doc else 'All Students'}",
+        f"Subject: {quiz_row['subject'] or 'General'}",
+        f"Classroom: {quiz_row['class_name'] or 'All Students'}",
         f"Generated at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"Total Submissions: {len(subs)}",
         "=" * 60,
@@ -762,13 +851,10 @@ def quiz_export_results(quiz_id):
     ]
 
     for s in subs:
-        u = u_map.get(s.get("student_id"), {})
-        sname = u.get("name") or s.get("student_name", "")
-        semail = u.get("email") or s.get("student_email", "")
-        correct_ratio = f"{s.get('correct_answers', 0)}/{s.get('total_questions', 0)}"
+        correct_ratio = f"{s['correct_answers']}/{s['total_questions']}"
         lines.append(
-            f"{sname:<25} | {semail:<25} | "
-            f"{str(s.get('score', 0)) + '%':<10} | {correct_ratio:<8} | {s.get('submitted_at', '')}"
+            f"{s['student_name']:<25} | {s['student_email']:<25} | "
+            f"{str(s['score']) + '%':<10} | {correct_ratio:<8} | {s['submitted_at']}"
         )
 
     content = "\n".join(lines)
@@ -829,25 +915,32 @@ def codequest_raw():
     return send_from_directory(BASE_DIR, "codequest.html")
 
 
-@router.route("/quiz/export/<attempt_id>")
+@router.route("/quiz/export/<int:attempt_id>")
 @login_required
 def quiz_export_attempt(attempt_id):
-    uid = to_object_id(session["user_id"])
-    a_oid = to_object_id(attempt_id)
-    db = get_db()
-    attempt = db.quiz_attempts.find_one({"_id": a_oid, "user_id": uid}) if a_oid else None
+    conn = get_db()
+    attempt = conn.execute(
+        """
+        SELECT id, user_id, source_name, total_questions, correct_answers, score,
+               quiz_data, quiz_results, created_at
+        FROM quiz_attempts
+        WHERE id = ? AND user_id = ?
+        """,
+        (attempt_id, session["user_id"]),
+    ).fetchone()
+    conn.close()
 
     if not attempt:
         flash("Quiz attempt not found.", "danger")
         return redirect(url_for("quiz"))
 
-    quiz_questions = json.loads(attempt.get("quiz_data") or "[]")
-    quiz_results = json.loads(attempt.get("quiz_results") or "[]")
+    quiz_questions = json.loads(attempt["quiz_data"])
+    quiz_results = json.loads(attempt["quiz_results"])
     txt_content = build_quiz_txt_content(
         title="AI Study Planner Quiz Attempt",
         quiz_questions=quiz_questions,
-        source_name=attempt.get("source_name", ""),
-        attempt=serialize_doc(attempt),
+        source_name=attempt["source_name"],
+        attempt=attempt,
         quiz_results=quiz_results,
     )
     filename = f"quiz_attempt_{attempt_id}.txt"

@@ -184,14 +184,6 @@
       });
     };
 
-    pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
-        updateStageStatus('<i class="fas fa-circle-check me-1"></i>WebRTC Media Connected', "success");
-      } else if (pc.iceConnectionState === "failed") {
-        updateStageStatus('<i class="fas fa-triangle-exclamation me-1"></i>WebRTC ICE Failed (Network/NAT blocked)', "danger");
-      }
-    };
-
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         // Keep tile until user-left unless closed intentionally
@@ -449,15 +441,7 @@
       return;
     }
 
-    socket = global.io({ transports: ["polling", "websocket"] });
-
-    socket.on("connect_error", (err) => {
-      updateStageStatus(`<i class="fas fa-triangle-exclamation me-1"></i>Signaling error: ${escapeHtml(err && err.message ? err.message : "disconnected")}`, "danger");
-    });
-
-    socket.on("vclass-error", (data) => {
-      updateStageStatus(`<i class="fas fa-triangle-exclamation me-1"></i>${escapeHtml((data && data.message) || "V-Class error")}`, "danger");
-    });
+    socket = global.io({ transports: ["websocket", "polling"] });
 
     socket.on("connect", () => {
       selfSid = socket.id;

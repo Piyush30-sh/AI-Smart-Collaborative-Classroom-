@@ -1,16 +1,13 @@
-"""Flask application factory, MongoDB/SocketIO setup, template filters, and context processors."""
+"""Flask application factory, SocketIO setup, template filters, and context processors."""
 
 import os
 from datetime import date, datetime
-
-from dotenv import load_dotenv
 from flask import Flask, session
 
 from classroom_app.config import BASE_DIR
 from classroom_app.database import get_db
-from classroom_app.extensions import init_mongo, socketio
+from classroom_app.extensions import socketio
 from classroom_app.routes import register_routes
-from classroom_app.utils.mongo_helpers import to_object_id
 
 
 def days_until_filter(date_val):
@@ -53,31 +50,30 @@ def inject_user_timer_settings():
     """Provide per-user timer and daily-limit settings to all templates."""
     if "user_id" not in session:
         return {}
-    uid = to_object_id(session.get("user_id"))
-    if not uid:
-        return {}
     try:
-        db = get_db()
-        row = db.users.find_one(
-            {"_id": uid},
-            {
-                "daily_hours_allowed": 1,
-                "timer_focus": 1,
-                "timer_short": 1,
-                "timer_long": 1,
-                "timer_sessions_before_long": 1,
-                "timer_expanded": 1,
-            },
-        )
+        conn = get_db()
+        row = conn.execute(
+            """
+            SELECT COALESCE(daily_hours_allowed,6.0) AS daily,
+                   COALESCE(timer_focus,25) AS timer_focus,
+                   COALESCE(timer_short,5) AS timer_short,
+                   COALESCE(timer_long,15) AS timer_long,
+                   COALESCE(timer_sessions_before_long,4) AS timer_sessions_before_long,
+                   COALESCE(timer_expanded,0) AS timer_expanded
+            FROM users WHERE id=?
+            """,
+            (session["user_id"],),
+        ).fetchone()
+        conn.close()
         if not row:
             return {}
         return {
-            "daily_limit": round(float(row.get("daily_hours_allowed") or 6.0), 1),
-            "timer_focus": int(row.get("timer_focus") or 25),
-            "timer_short": int(row.get("timer_short") or 5),
-            "timer_long": int(row.get("timer_long") or 15),
-            "timer_sessions_before_long": int(row.get("timer_sessions_before_long") or 4),
-            "timer_expanded": int(row.get("timer_expanded") or 0),
+            "daily_limit": round(float(row["daily"]), 1),
+            "timer_focus": int(row["timer_focus"]),
+            "timer_short": int(row["timer_short"]),
+            "timer_long": int(row["timer_long"]),
+            "timer_sessions_before_long": int(row["timer_sessions_before_long"]),
+            "timer_expanded": int(row["timer_expanded"]) if row["timer_expanded"] is not None else 0,
         }
     except Exception:
         return {}
@@ -85,17 +81,12 @@ def inject_user_timer_settings():
 
 def create_app() -> Flask:
     """Construct and configure the Flask application instance."""
-    load_dotenv()
-
     flask_app = Flask(
         "app",
         template_folder=os.path.join(BASE_DIR, "templates"),
         static_folder=os.path.join(BASE_DIR, "static"),
     )
     flask_app.secret_key = os.environ.get("SECRET_KEY", "study-planner-secret-key-2024")
-
-    if os.getenv("MONGO_URI"):
-        init_mongo(flask_app)
 
     flask_app.template_filter("days_until")(days_until_filter)
     flask_app.template_filter("filesize_format")(filesize_format_filter)

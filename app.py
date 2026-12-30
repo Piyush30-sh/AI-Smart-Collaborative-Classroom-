@@ -9,14 +9,12 @@ Production:   gunicorn --bind 0.0.0.0:$PORT app:app
 
 import os
 import socket
-import threading
 import webbrowser
-
-from dotenv import load_dotenv
 
 from classroom_app import create_app, socketio
 from classroom_app.config import (
     BASE_DIR,
+    get_database_path,
     get_upload_folder,
     is_hosted_runtime as _is_hosted_runtime,
 )
@@ -31,24 +29,15 @@ from classroom_app.services.quiz_service import (
     extract_quiz_source_text as _extract_quiz_source_text,
 )
 
-load_dotenv()
-
+DATABASE = get_database_path()
 UPLOAD_FOLDER = get_upload_folder()
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 app = create_app()
 
-# Initialize MongoDB indexes in a background thread so Gunicorn worker boot never blocks.
-def _init_indexes_async() -> None:
-    try:
-        with app.app_context():
-            init_db()
-    except Exception as exc:
-        print(f"[MongoDB] Index initialization deferred: {exc}")
-
-
-if os.getenv("MONGO_URI"):
-    threading.Thread(target=_init_indexes_async, daemon=True).start()
+# Initialize database tables when the module is imported so serverless hosts
+# have the schema available without relying on __main__ startup code.
+init_db()
 
 
 def _print_startup_banner(local_url: str, network_url: str | None) -> None:
