@@ -1,12 +1,11 @@
 """Analytics dataset export helpers."""
 
-import pandas as pd
-
 from classroom_app.utils.mongo_helpers import to_object_id
 
 
 def build_export_dataframe(uid, dataset: str, db):
     """Return a pandas DataFrame for a supported export dataset."""
+    import pandas as pd
     user_oid = to_object_id(uid)
     if not user_oid:
         return pd.DataFrame()
