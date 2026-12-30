@@ -9,7 +9,7 @@ from typing import Any
 from dotenv import load_dotenv
 from pymongo import MongoClient
 
-from classroom_app.extensions import build_mongo_uri, mongo
+from classroom_app.extensions import build_mongo_uri, mongo, resolve_srv_via_doh
 from classroom_app.utils.mongo_helpers import ensure_mongo_indexes
 
 _fallback_client: MongoClient | None = None
@@ -23,12 +23,23 @@ def _get_fallback_db():
     if not uri:
         raise RuntimeError("MONGO_URI environment variable is not set.")
     if _fallback_client is None:
-        _fallback_client = MongoClient(
-            uri,
-            serverSelectionTimeoutMS=5000,
-            connectTimeoutMS=5000,
-            socketTimeoutMS=10000,
-        )
+        try:
+            _fallback_client = MongoClient(
+                uri,
+                serverSelectionTimeoutMS=10000,
+                connectTimeoutMS=10000,
+                socketTimeoutMS=15000,
+            )
+        except Exception:
+            if uri.startswith("mongodb+srv://"):
+                _fallback_client = MongoClient(
+                    resolve_srv_via_doh(uri),
+                    serverSelectionTimeoutMS=10000,
+                    connectTimeoutMS=10000,
+                    socketTimeoutMS=15000,
+                )
+            else:
+                raise
     db_name = os.getenv("MONGO_DB_NAME", "ai_smart_classroom").strip() or "ai_smart_classroom"
     return _fallback_client[db_name]
 
