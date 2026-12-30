@@ -56,12 +56,15 @@ def log_user_activity(
     reference_table: str = "",
     reference_id=None,
     activity_date: Optional[str] = None,
+    conn=None,
 ) -> bool:
     """Record an activity event into `user_activities`."""
     uid = to_object_id(user_id)
     if not uid or not activity_type:
         return False
 
+    if db is None:
+        db = conn
     if db is None:
         from classroom_app.database import get_db
         db = get_db()
