@@ -6,6 +6,8 @@ import string
 from datetime import date, datetime
 from typing import Optional
 
+from classroom_app.utils.mongo_helpers import serialize_doc, serialize_list, to_object_id
+
 
 def generate_class_code(class_name: str) -> str:
     """Create a simple classroom code from a class name."""
@@ -20,8 +22,8 @@ def generate_class_code(class_name: str) -> str:
     return "CLASS" + "".join(secrets.choice(string.digits) for _ in range(3))
 
 
-def generate_unique_class_code(class_name: str, conn, max_attempts: int = 8) -> str:
-    """Generate a short, human-friendly class code and ensure it is unique in DB."""
+def generate_unique_class_code(class_name: str, db, max_attempts: int = 8) -> str:
+    """Generate a short, human-friendly class code and ensure it is unique in MongoDB."""
     base = generate_class_code(class_name) or "CLASS"
     norm_name = re.sub(r"[^A-Z0-9]", "", (class_name or "").upper())
     charset = string.ascii_uppercase + string.digits
@@ -33,7 +35,7 @@ def generate_unique_class_code(class_name: str, conn, max_attempts: int = 8) -> 
             suffix = "".join(secrets.choice(charset) for _ in range(3))
             candidate = (base[:5] + suffix).upper()[:8]
 
-        exists = conn.execute("SELECT 1 FROM classrooms WHERE class_code=?", (candidate,)).fetchone()
+        exists = db.classrooms.find_one({"class_code": candidate}, {"_id": 1})
         cand_norm = re.sub(r"[^A-Z0-9]", "", candidate.upper())
         if not exists and cand_norm != norm_name:
             return candidate
@@ -41,46 +43,56 @@ def generate_unique_class_code(class_name: str, conn, max_attempts: int = 8) -> 
     while True:
         candidate = "C" + secrets.token_hex(3).upper()
         cand_norm = re.sub(r"[^A-Z0-9]", "", candidate.upper())
-        exists = conn.execute("SELECT 1 FROM classrooms WHERE class_code=?", (candidate,)).fetchone()
+        exists = db.classrooms.find_one({"class_code": candidate}, {"_id": 1})
         if not exists and cand_norm != norm_name:
             return candidate
 
 
-def check_revision_note_access(conn, note_id: int, uid: int):
+def check_revision_note_access(db, note_id, uid):
     """
     Check if a user can access a revision note.
     Access granted if:
     1. User is the uploader of the note
     2. Note is linked to a classroom and user is enrolled student or classroom faculty
     """
-    note = conn.execute(
-        """SELECT rn.*, u.name AS uploader_name, u.user_type AS uploader_user_type,
-                  c.class_name, c.faculty_id AS class_faculty_id
-           FROM revision_notes rn
-           JOIN users u ON u.id = rn.uploader_id
-           LEFT JOIN classrooms c ON c.id = rn.classroom_id
-           WHERE rn.id = ?""",
-        (note_id,),
-    ).fetchone()
-    if not note:
+    note_oid = to_object_id(note_id)
+    uid_oid = to_object_id(uid)
+    if not note_oid or not uid_oid:
         return False, None
-    if note["uploader_id"] == uid:
+
+    note_doc = db.revision_notes.find_one({"_id": note_oid})
+    if not note_doc:
+        return False, None
+
+    uploader = db.users.find_one({"_id": note_doc.get("uploader_id")}, {"name": 1, "user_type": 1})
+    classroom = (
+        db.classrooms.find_one({"_id": note_doc.get("classroom_id")}, {"class_name": 1, "faculty_id": 1})
+        if note_doc.get("classroom_id")
+        else None
+    )
+
+    note = serialize_doc(note_doc)
+    note["uploader_name"] = uploader.get("name", "") if uploader else ""
+    note["uploader_user_type"] = uploader.get("user_type", "") if uploader else ""
+    note["class_name"] = classroom.get("class_name", "") if classroom else None
+    note["class_faculty_id"] = str(classroom["faculty_id"]) if classroom and classroom.get("faculty_id") else None
+
+    if note_doc.get("uploader_id") == uid_oid:
         return True, note
-    if note["classroom_id"]:
-        c_id = note["classroom_id"]
-        if note["class_faculty_id"] == uid:
+    if note_doc.get("classroom_id"):
+        c_oid = note_doc["classroom_id"]
+        if classroom and classroom.get("faculty_id") == uid_oid:
             return True, note
-        is_member = conn.execute(
-            "SELECT 1 FROM classroom_members WHERE classroom_id = ? AND student_id = ?",
-            (c_id, uid),
-        ).fetchone()
+        is_member = db.classroom_members.find_one(
+            {"classroom_id": c_oid, "student_id": uid_oid}, {"_id": 1}
+        )
         if is_member:
             return True, note
     return False, None
 
 
 def _parse_dt_flexible(raw_val) -> Optional[datetime]:
-    """Parse SQLite TIMESTAMP or YYYY-MM-DD strings into a datetime."""
+    """Parse TIMESTAMP or YYYY-MM-DD strings into a datetime."""
     if not raw_val:
         return None
     if isinstance(raw_val, datetime):
@@ -177,95 +189,103 @@ def enrich_assignment_row(row, now_dt: Optional[datetime] = None) -> dict:
     return item
 
 
-def build_faculty_assignment_reports(conn, classroom_id: int, faculty_id: int) -> list[dict]:
+def build_faculty_assignment_reports(db, classroom_id, faculty_id) -> list[dict]:
     """
-    Build assignment-wise submission reports joined directly from SQLite:
+    Build assignment-wise submission reports from MongoDB:
     classroom_members + users + classroom_assignments + classroom_submissions.
     """
-    now_dt = datetime.now()
-    rows = conn.execute(
-        """SELECT ca.id AS assignment_id, ca.task_name, ca.subject, ca.deadline,
-                  ca.instructions, ca.status AS assignment_status, ca.created_at,
-                  ca.student_id, u.name AS student_name, u.email AS student_email,
-                  sub.id AS submission_id, sub.submitted_at AS submission_time,
-                  COALESCE(sub.status, '') AS submission_status,
-                  COALESCE(sub.is_late, 0) AS submission_is_late,
-                  COALESCE(sub.submission_text, '') AS submission_text,
-                  COALESCE(sub.file_path, '') AS submission_file_path,
-                  COALESCE(sub.file_name, '') AS submission_file_name,
-                  COALESCE(sub.grade, '') AS grade,
-                  COALESCE(sub.feedback, '') AS feedback
-           FROM classroom_assignments ca
-           JOIN users u ON u.id = ca.student_id
-           LEFT JOIN classroom_submissions sub
-             ON sub.assignment_id = ca.id AND sub.student_id = ca.student_id
-           WHERE ca.classroom_id = ? AND ca.faculty_id = ?
-           ORDER BY ca.created_at DESC, u.name ASC""",
-        (classroom_id, faculty_id),
-    ).fetchall()
+    c_oid = to_object_id(classroom_id)
+    f_oid = to_object_id(faculty_id)
+    if not c_oid or not f_oid:
+        return []
 
-    enrolled_rows = conn.execute(
-        """SELECT u.id AS student_id, u.name AS student_name, u.email AS student_email
-           FROM classroom_members cm
-           JOIN users u ON u.id = cm.student_id
-           WHERE cm.classroom_id = ?
-           ORDER BY u.name ASC""",
-        (classroom_id,),
-    ).fetchall()
-    enrolled_by_id = {r["student_id"]: dict(r) for r in enrolled_rows}
+    now_dt = datetime.now()
+    assignments = list(
+        db.classroom_assignments.find({"classroom_id": c_oid, "faculty_id": f_oid}).sort("created_at", -1)
+    )
+    submissions = list(db.classroom_submissions.find({"classroom_id": c_oid}))
+    sub_by_assign_student = {
+        (sub.get("assignment_id"), sub.get("student_id")): sub for sub in submissions
+    }
+
+    members = list(db.classroom_members.find({"classroom_id": c_oid}))
+    student_oids = list(
+        {m["student_id"] for m in members if m.get("student_id")}
+        | {a["student_id"] for a in assignments if a.get("student_id")}
+    )
+    users_by_id = {
+        u["_id"]: u
+        for u in db.users.find({"_id": {"$in": student_oids}}, {"name": 1, "email": 1})
+    }
+
+    enrolled_by_id = {}
+    for m in members:
+        sid = m.get("student_id")
+        u = users_by_id.get(sid)
+        if u:
+            sid_str = str(sid)
+            enrolled_by_id[sid_str] = {
+                "student_id": sid_str,
+                "student_name": u.get("name", ""),
+                "student_email": u.get("email", ""),
+            }
 
     groups: dict[tuple[str, str, str], dict] = {}
-    for r in rows:
-        key = (r["task_name"], r["subject"], r["deadline"])
+    for a in assignments:
+        stu_oid = a.get("student_id")
+        u = users_by_id.get(stu_oid)
+        if not u:
+            continue
+        sub = sub_by_assign_student.get((a["_id"], stu_oid))
+        key = (a.get("task_name", ""), a.get("subject", ""), a.get("deadline", ""))
         if key not in groups:
-            due_passed = is_deadline_passed(r["deadline"], now_dt=now_dt)
+            due_passed = is_deadline_passed(a.get("deadline"), now_dt=now_dt)
             groups[key] = {
-                "task_name": r["task_name"],
-                "subject": r["subject"],
-                "deadline": r["deadline"],
-                "instructions": r["instructions"] or "",
-                "created_at": r["created_at"] or "",
+                "task_name": a.get("task_name", ""),
+                "subject": a.get("subject", ""),
+                "deadline": a.get("deadline", ""),
+                "instructions": a.get("instructions") or "",
+                "created_at": a.get("created_at") or "",
                 "due_date_passed": due_passed,
                 "students_map": {},
             }
 
-        sub_id = r["submission_id"]
-        sub_time = r["submission_time"]
-        sub_status = (r["submission_status"] or "").strip()
-        assign_status = (r["assignment_status"] or "").strip()
+        sub_id = str(sub["_id"]) if sub else None
+        sub_time = sub.get("submitted_at") if sub else None
+        sub_status = (sub.get("status") or "").strip() if sub else ""
+        assign_status = (a.get("status") or "").strip()
         has_sub = bool(sub_id) or assign_status in ("Submitted", "Submitted Late", "Reviewed", "Completed")
         late = False
         if has_sub:
             late = (
                 sub_status == "Submitted Late"
                 or assign_status == "Submitted Late"
-                or is_submission_late(sub_time, r["deadline"], r["submission_is_late"])
+                or is_submission_late(sub_time, a.get("deadline"), sub.get("is_late", 0) if sub else 0)
             )
             display_status = "Submitted Late" if late else "Submitted"
         else:
             display_status = "Not Submitted"
 
-        groups[key]["students_map"][r["student_id"]] = {
-            "student_id": r["student_id"],
-            "student_name": r["student_name"],
-            "student_email": r["student_email"],
-            "assignment_id": r["assignment_id"],
+        sid_str = str(stu_oid)
+        groups[key]["students_map"][sid_str] = {
+            "student_id": sid_str,
+            "student_name": u.get("name", ""),
+            "student_email": u.get("email", ""),
+            "assignment_id": str(a["_id"]),
             "submission_id": sub_id,
             "status": display_status,
             "is_late": late,
             "submitted_at_raw": sub_time or "",
             "submitted_at_display": format_display_datetime(sub_time) if sub_time else "—",
-            "submission_text": r["submission_text"] or "",
-            "submission_file_path": r["submission_file_path"] or "",
-            "submission_file_name": r["submission_file_name"] or "",
-            "grade": r["grade"] or "",
-            "feedback": r["feedback"] or "",
+            "submission_text": (sub.get("submission_text") or "") if sub else "",
+            "submission_file_path": (sub.get("file_path") or "") if sub else "",
+            "submission_file_name": (sub.get("file_name") or "") if sub else "",
+            "grade": (sub.get("grade") or "") if sub else "",
+            "feedback": (sub.get("feedback") or "") if sub else "",
         }
 
     reports = []
     for idx, g in enumerate(groups.values(), 1):
-        # Include any currently enrolled students not yet in classroom_assignments for full roster visibility
-        # when assignment was distributed to multiple/enrolled students (or if >1 student in group).
         if len(g["students_map"]) > 1 or len(enrolled_by_id) > 0:
             for sid, stu in enrolled_by_id.items():
                 if sid not in g["students_map"] and len(g["students_map"]) > 1:
@@ -309,65 +329,74 @@ def build_faculty_assignment_reports(conn, classroom_id: int, faculty_id: int) -
     return reports
 
 
-def get_unread_classroom_resources(conn, classroom_id: int, student_id: int) -> list[dict]:
+def get_unread_classroom_resources(db, classroom_id, student_id) -> list[dict]:
     """Return resources in a classroom that the student has not yet viewed in `resource_views`."""
-    rows = conn.execute(
-        """SELECT r.id, r.title, r.resource_type, r.created_at
-           FROM classroom_resources r
-           WHERE r.classroom_id = ?
-             AND NOT EXISTS (
-                 SELECT 1 FROM resource_views rv
-                 WHERE rv.resource_id = r.id AND rv.student_id = ?
-             )
-           ORDER BY r.created_at DESC""",
-        (classroom_id, student_id),
-    ).fetchall()
-    return [dict(r) for r in rows]
+    c_oid = to_object_id(classroom_id)
+    s_oid = to_object_id(student_id)
+    if not c_oid or not s_oid:
+        return []
+
+    viewed_ids = {
+        rv["resource_id"]
+        for rv in db.resource_views.find({"classroom_id": c_oid, "student_id": s_oid}, {"resource_id": 1})
+        if rv.get("resource_id")
+    }
+    query: dict = {"classroom_id": c_oid}
+    if viewed_ids:
+        query["_id"] = {"$nin": list(viewed_ids)}
+
+    docs = list(
+        db.classroom_resources.find(
+            query, {"title": 1, "resource_type": 1, "created_at": 1}
+        ).sort("created_at", -1)
+    )
+    return serialize_list(docs)
 
 
 def mark_classroom_resources_viewed(
-    conn,
-    classroom_id: int,
-    student_id: int,
-    resource_id: Optional[int] = None,
+    db,
+    classroom_id,
+    student_id,
+    resource_id=None,
 ) -> int:
     """
     Mark either a specific resource or all current resources in a classroom as viewed
     in `resource_views`, update `classroom_members.last_viewed_resources_at`, and clear
     matching `res-*` entries in `notification_reads`.
     """
-    if resource_id is not None:
-        res_rows = conn.execute(
-            "SELECT id FROM classroom_resources WHERE id = ? AND classroom_id = ?",
-            (resource_id, classroom_id),
-        ).fetchall()
-    else:
-        res_rows = conn.execute(
-            "SELECT id FROM classroom_resources WHERE classroom_id = ?",
-            (classroom_id,),
-        ).fetchall()
+    c_oid = to_object_id(classroom_id)
+    s_oid = to_object_id(student_id)
+    if not c_oid or not s_oid:
+        return 0
 
+    query: dict = {"classroom_id": c_oid}
+    if resource_id is not None:
+        r_oid = to_object_id(resource_id)
+        if not r_oid:
+            return 0
+        query["_id"] = r_oid
+
+    res_rows = list(db.classroom_resources.find(query, {"_id": 1}))
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     marked = 0
     for r in res_rows:
-        rid = r["id"]
-        conn.execute(
-            """INSERT OR IGNORE INTO resource_views (classroom_id, resource_id, student_id)
-               VALUES (?, ?, ?)""",
-            (classroom_id, rid, student_id),
+        rid = r["_id"]
+        db.resource_views.update_one(
+            {"resource_id": rid, "student_id": s_oid},
+            {"$setOnInsert": {"classroom_id": c_oid, "resource_id": rid, "student_id": s_oid, "viewed_at": now_str}},
+            upsert=True,
         )
-        conn.execute(
-            "INSERT OR IGNORE INTO notification_reads (user_id, notif_id) VALUES (?, ?)",
-            (student_id, f"res-{rid}"),
+        db.notification_reads.update_one(
+            {"user_id": s_oid, "notif_id": f"res-{rid}"},
+            {"$setOnInsert": {"user_id": s_oid, "notif_id": f"res-{rid}", "read_at": now_str}},
+            upsert=True,
         )
         marked += 1
 
     if resource_id is None:
-        conn.execute(
-            """UPDATE classroom_members
-               SET last_viewed_resources_at = CURRENT_TIMESTAMP
-               WHERE classroom_id = ? AND student_id = ?""",
-            (classroom_id, student_id),
+        db.classroom_members.update_one(
+            {"classroom_id": c_oid, "student_id": s_oid},
+            {"$set": {"last_viewed_resources_at": now_str}},
         )
 
-    conn.commit()
     return marked

@@ -11,10 +11,11 @@ import os
 import socket
 import webbrowser
 
+from dotenv import load_dotenv
+
 from classroom_app import create_app, socketio
 from classroom_app.config import (
     BASE_DIR,
-    get_database_path,
     get_upload_folder,
     is_hosted_runtime as _is_hosted_runtime,
 )
@@ -29,15 +30,20 @@ from classroom_app.services.quiz_service import (
     extract_quiz_source_text as _extract_quiz_source_text,
 )
 
-DATABASE = get_database_path()
+load_dotenv()
+
 UPLOAD_FOLDER = get_upload_folder()
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 app = create_app()
 
-# Initialize database tables when the module is imported so serverless hosts
-# have the schema available without relying on __main__ startup code.
-init_db()
+# Initialize MongoDB indexes when the module is imported if MONGO_URI is configured.
+if os.getenv("MONGO_URI"):
+    try:
+        with app.app_context():
+            init_db()
+    except Exception as exc:
+        print(f"[MongoDB] Index initialization deferred: {exc}")
 
 
 def _print_startup_banner(local_url: str, network_url: str | None) -> None:

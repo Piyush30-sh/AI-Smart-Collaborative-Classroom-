@@ -566,22 +566,20 @@ def build_quiz_questions(text: str, limit: int = 50):
     return sanitize_quiz_questions(questions)
 
 
-def fetch_quiz_attempts(user_id: int, limit: int = 10):
+def fetch_quiz_attempts(user_id, limit: int = 10):
     """Fetch recent practice quiz attempts for a user."""
-    conn = get_db()
-    attempts = conn.execute(
-        """
-        SELECT id, user_id, source_name, total_questions, correct_answers, score,
-               quiz_data, quiz_results, created_at
-        FROM quiz_attempts
-        WHERE user_id = ?
-        ORDER BY datetime(created_at) DESC, id DESC
-        LIMIT ?
-        """,
-        (user_id, limit),
-    ).fetchall()
-    conn.close()
-    return attempts
+    from classroom_app.utils.mongo_helpers import serialize_list, to_object_id
+
+    uid = to_object_id(user_id)
+    if not uid:
+        return []
+    db = get_db()
+    docs = list(
+        db.quiz_attempts.find({"user_id": uid})
+        .sort([("created_at", -1), ("_id", -1)])
+        .limit(limit)
+    )
+    return serialize_list(docs)
 
 
 def build_quiz_txt_content(title: str, quiz_questions, source_name: str = "", attempt=None, quiz_results=None) -> str:

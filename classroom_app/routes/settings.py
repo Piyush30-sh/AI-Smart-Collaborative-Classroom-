@@ -1,10 +1,11 @@
 """Faculty & Student Settings, Cleanup APIs, Classroom Data Management, and Exports."""
 
 import json
-import sqlite3
+import re
 from datetime import date
 
 from flask import flash, jsonify, make_response, redirect, render_template, request, session, url_for
+from pymongo.errors import PyMongoError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from classroom_app.auth_utils import login_required
@@ -28,6 +29,7 @@ from classroom_app.services.settings_service import (
     get_faculty_cleanup_items,
     get_student_personal_summary,
 )
+from classroom_app.utils.mongo_helpers import serialize_list, to_object_id
 
 router = Router("settings")
 
@@ -58,9 +60,9 @@ def _faculty_only_json():
 @router.route("/settings", methods=["GET", "POST"])
 @login_required
 def settings():
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     user_type = session.get("user_type", "student")
-    conn = get_db()
+    db = get_db()
 
     if request.method == "POST":
         action = (request.form.get("action") or "timers").strip()
@@ -69,22 +71,18 @@ def settings():
             name = (request.form.get("name") or "").strip()
             email = (request.form.get("email") or "").strip().lower()
             if not name or not email:
-                conn.close()
                 flash("Name and email are required.", "danger")
                 return redirect(url_for("settings"))
 
-            existing = conn.execute(
-                "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
-                (email, uid),
-            ).fetchone()
+            existing = db.users.find_one(
+                {"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}, "_id": {"$ne": uid}},
+                {"_id": 1},
+            )
             if existing:
-                conn.close()
                 flash("That email address is already used by another account.", "danger")
                 return redirect(url_for("settings"))
 
-            conn.execute("UPDATE users SET name = ?, email = ? WHERE id = ?", (name, email, uid))
-            conn.commit()
-            conn.close()
+            db.users.update_one({"_id": uid}, {"$set": {"name": name, "email": email}})
             session["user_name"] = name
             session["user_email"] = email
             flash("Profile details updated.", "success")
@@ -95,21 +93,16 @@ def settings():
             new_pw = request.form.get("new_password") or ""
             confirm_pw = request.form.get("confirm_password") or ""
             if len(new_pw) < 6:
-                conn.close()
                 flash("New password must be at least 6 characters long.", "danger")
                 return redirect(url_for("settings"))
             if new_pw != confirm_pw:
-                conn.close()
                 flash("New password and confirmation do not match.", "danger")
                 return redirect(url_for("settings"))
-            user_row = conn.execute("SELECT password FROM users WHERE id = ?", (uid,)).fetchone()
+            user_row = db.users.find_one({"_id": uid}, {"password": 1})
             if not user_row or not check_password_hash(user_row["password"], current_pw):
-                conn.close()
                 flash("Current password is incorrect.", "danger")
                 return redirect(url_for("settings"))
-            conn.execute("UPDATE users SET password = ? WHERE id = ?", (generate_password_hash(new_pw), uid))
-            conn.commit()
-            conn.close()
+            db.users.update_one({"_id": uid}, {"$set": {"password": generate_password_hash(new_pw)}})
             flash("Password updated successfully.", "success")
             return redirect(url_for("settings"))
 
@@ -117,23 +110,19 @@ def settings():
             nv = 1 if request.form.get("notif_vclass") in ("1", "on", "true") else 0
             na = 1 if request.form.get("notif_assignments_tests") in ("1", "on", "true") else 0
             ns = 1 if request.form.get("notif_streak") in ("1", "on", "true") else 0
-            conn.execute(
-                "UPDATE users SET notif_vclass = ?, notif_assignments_tests = ?, notif_streak = ? WHERE id = ?",
-                (nv, na, ns, uid),
+            db.users.update_one(
+                {"_id": uid},
+                {"$set": {"notif_vclass": nv, "notif_assignments_tests": na, "notif_streak": ns}},
             )
-            conn.commit()
-            conn.close()
             flash("Notification preferences saved.", "success")
             return redirect(url_for("settings"))
 
-        # Default action: save study routine & timers
         try:
             val = float(request.form.get("daily_limit", "6").strip())
             if val < 0:
                 raise ValueError("Must be non-negative")
         except Exception:
             flash("Please enter a valid number for daily hours.", "danger")
-            conn.close()
             return redirect(url_for("settings"))
 
         try:
@@ -145,49 +134,40 @@ def settings():
                 raise ValueError("Values must be >= 1")
         except Exception:
             flash("Please enter valid integer values for timer minutes/sessions.", "danger")
-            conn.close()
             return redirect(url_for("settings"))
 
         try:
-            conn.execute(
-                "UPDATE users SET daily_hours_allowed = ?, timer_focus = ?, timer_short = ?, timer_long = ?, timer_sessions_before_long = ? WHERE id = ?",
-                (val, fmins, smins, lmins, sbefore, uid),
+            db.users.update_one(
+                {"_id": uid},
+                {
+                    "$set": {
+                        "daily_hours_allowed": val,
+                        "timer_focus": fmins,
+                        "timer_short": smins,
+                        "timer_long": lmins,
+                        "timer_sessions_before_long": sbefore,
+                    }
+                },
             )
-            conn.commit()
             flash("Settings saved.", "success")
-        except sqlite3.Error as e:
+        except PyMongoError as e:
             flash(f"Failed to save settings: {e}", "danger")
-        finally:
-            conn.close()
         return redirect(url_for("settings"))
 
-    user_row = conn.execute(
-        """SELECT id, name, email,
-                  COALESCE(daily_hours_allowed, 6.0) AS daily,
-                  COALESCE(timer_focus, 25) AS tf,
-                  COALESCE(timer_short, 5) AS ts,
-                  COALESCE(timer_long, 15) AS tl,
-                  COALESCE(timer_sessions_before_long, 4) AS tss,
-                  COALESCE(notif_vclass, 1) AS notif_vclass,
-                  COALESCE(notif_assignments_tests, 1) AS notif_assignments_tests,
-                  COALESCE(notif_streak, 1) AS notif_streak
-           FROM users WHERE id = ?""",
-        (uid,),
-    ).fetchone()
-
-    daily_limit = round(float(user_row["daily"]), 1) if user_row else 6.0
-    tf = int(user_row["tf"]) if user_row else 25
-    ts = int(user_row["ts"]) if user_row else 5
-    tl = int(user_row["tl"]) if user_row else 15
-    tss = int(user_row["tss"]) if user_row else 4
+    user_row = db.users.find_one({"_id": uid})
+    daily_limit = round(float((user_row or {}).get("daily_hours_allowed") or 6.0), 1)
+    tf = int((user_row or {}).get("timer_focus") or 25)
+    ts = int((user_row or {}).get("timer_short") or 5)
+    tl = int((user_row or {}).get("timer_long") or 15)
+    tss = int((user_row or {}).get("timer_sessions_before_long") or 4)
     user_profile = {
-        "name": user_row["name"] if user_row else session.get("user_name", ""),
-        "email": user_row["email"] if user_row else session.get("user_email", ""),
+        "name": (user_row or {}).get("name") or session.get("user_name", ""),
+        "email": (user_row or {}).get("email") or session.get("user_email", ""),
     }
     notif_prefs = {
-        "notif_vclass": int(user_row["notif_vclass"]) if user_row else 1,
-        "notif_assignments_tests": int(user_row["notif_assignments_tests"]) if user_row else 1,
-        "notif_streak": int(user_row["notif_streak"]) if user_row else 1,
+        "notif_vclass": int((user_row or {}).get("notif_vclass", 1)),
+        "notif_assignments_tests": int((user_row or {}).get("notif_assignments_tests", 1)),
+        "notif_streak": int((user_row or {}).get("notif_streak", 1)),
     }
 
     created_classrooms = []
@@ -195,45 +175,48 @@ def settings():
     cleanup_items = {"vclass_sessions": [], "tests": [], "quizzes": [], "assignments": [], "resources": []}
     enrolled_classrooms = []
 
-    try:
-        if user_type == "faculty":
-            created_classrooms = conn.execute(
-                "SELECT id, class_name, class_code, created_at FROM classrooms WHERE faculty_id=? ORDER BY created_at DESC",
-                (uid,),
-            ).fetchall()
+    if user_type == "faculty":
+        raw_classes = list(db.classrooms.find({"faculty_id": uid}).sort("created_at", -1))
+        created_classrooms = serialize_list(raw_classes)
+        for c in raw_classes:
+            members = list(db.classroom_members.find({"classroom_id": c["_id"]}))
+            sids = [m["student_id"] for m in members if m.get("student_id")]
+            umap = {u["_id"]: u for u in db.users.find({"_id": {"$in": sids}}, {"name": 1, "email": 1})} if sids else {}
+            st_list = []
+            for m in members:
+                u = umap.get(m.get("student_id"))
+                if u:
+                    st_list.append({
+                        "id": str(u["_id"]),
+                        "name": u.get("name", ""),
+                        "email": u.get("email", ""),
+                        "joined_at": m.get("joined_at", ""),
+                    })
+            st_list.sort(key=lambda x: (x["name"] or "").lower())
+            classrooms_with_students.append({
+                "id": str(c["_id"]),
+                "class_name": c.get("class_name", ""),
+                "class_code": c.get("class_code", ""),
+                "students": st_list,
+            })
 
-            for c in created_classrooms:
-                st_list = conn.execute(
-                    """SELECT u.id, u.name, u.email, cm.joined_at
-                       FROM classroom_members cm
-                       JOIN users u ON u.id = cm.student_id
-                       WHERE cm.classroom_id=?
-                       ORDER BY u.name COLLATE NOCASE""",
-                    (c["id"],),
-                ).fetchall()
-                classrooms_with_students.append({
-                    "id": c["id"],
-                    "class_name": c["class_name"],
-                    "class_code": c["class_code"],
-                    "students": st_list,
+        cleanup_items = get_faculty_cleanup_items(db, uid)
+    else:
+        members = list(db.classroom_members.find({"student_id": uid}).sort("joined_at", -1))
+        cids = [m["classroom_id"] for m in members if m.get("classroom_id")]
+        cmap = {c["_id"]: c for c in db.classrooms.find({"_id": {"$in": cids}})} if cids else {}
+        fids = list({c["faculty_id"] for c in cmap.values() if c.get("faculty_id")})
+        fmap = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": fids}}, {"name": 1})} if fids else {}
+        for m in members:
+            c = cmap.get(m.get("classroom_id"))
+            if c:
+                enrolled_classrooms.append({
+                    "id": str(c["_id"]),
+                    "class_name": c.get("class_name", ""),
+                    "class_code": c.get("class_code", ""),
+                    "joined_at": m.get("joined_at", ""),
+                    "faculty_name": fmap.get(c.get("faculty_id"), ""),
                 })
-
-            cleanup_items = get_faculty_cleanup_items(conn, uid)
-        else:
-            enrolled_classrooms = [
-                dict(r)
-                for r in conn.execute(
-                    """SELECT c.id, c.class_name, c.class_code, cm.joined_at, u.name AS faculty_name
-                       FROM classroom_members cm
-                       JOIN classrooms c ON c.id = cm.classroom_id
-                       JOIN users u ON u.id = c.faculty_id
-                       WHERE cm.student_id = ?
-                       ORDER BY cm.joined_at DESC, c.class_name COLLATE NOCASE""",
-                    (uid,),
-                ).fetchall()
-            ]
-    finally:
-        conn.close()
 
     return render_template(
         "settings.html",
@@ -265,23 +248,20 @@ def _handle_faculty_cleanup(category: str):
     if not raw_ids:
         return jsonify({"status": "error", "message": "No items selected for deletion."}), 400
 
-    conn = get_db()
+    db = get_db()
     upload_folder = resolve_upload_folder()
-    try:
-        if category == "vclass":
-            deleted = delete_vclass_sessions_bulk(conn, raw_ids, uid, socketio=socketio)
-        elif category == "tests":
-            deleted = delete_tests_bulk(conn, raw_ids, uid)
-        elif category == "quizzes":
-            deleted = delete_quizzes_bulk(conn, raw_ids, uid)
-        elif category == "assignments":
-            deleted = delete_assignments_bulk(conn, raw_ids, uid, upload_folder)
-        elif category == "resources":
-            deleted = delete_resources_bulk(conn, raw_ids, uid, upload_folder)
-        else:
-            return jsonify({"status": "error", "message": "Invalid cleanup category."}), 400
-    finally:
-        conn.close()
+    if category == "vclass":
+        deleted = delete_vclass_sessions_bulk(db, raw_ids, uid, socketio=socketio)
+    elif category == "tests":
+        deleted = delete_tests_bulk(db, raw_ids, uid)
+    elif category == "quizzes":
+        deleted = delete_quizzes_bulk(db, raw_ids, uid)
+    elif category == "assignments":
+        deleted = delete_assignments_bulk(db, raw_ids, uid, upload_folder)
+    elif category == "resources":
+        deleted = delete_resources_bulk(db, raw_ids, uid, upload_folder)
+    else:
+        return jsonify({"status": "error", "message": "Invalid cleanup category."}), 400
 
     if not deleted:
         return jsonify({"status": "error", "message": "No matching items found or not authorized."}), 404
@@ -328,7 +308,7 @@ def api_faculty_cleanup_resources():
 
 # ── Student Leave Classroom ───────────────────────────────────────────────────
 
-@router.route("/student/classrooms/<int:class_id>/leave", methods=["POST"])
+@router.route("/student/classrooms/<class_id>/leave", methods=["POST"])
 @login_required
 def student_leave_classroom(class_id):
     if session.get("user_type", "student") != "student":
@@ -337,37 +317,27 @@ def student_leave_classroom(class_id):
         flash("Only students can leave classrooms.", "danger")
         return redirect(url_for("settings"))
 
-    uid = session["user_id"]
-    conn = get_db()
-    membership = conn.execute(
-        """SELECT cm.id, c.class_name, c.class_code
-           FROM classroom_members cm
-           JOIN classrooms c ON c.id = cm.classroom_id
-           WHERE cm.classroom_id = ? AND cm.student_id = ?""",
-        (class_id, uid),
-    ).fetchone()
+    uid = to_object_id(session["user_id"])
+    c_oid = to_object_id(class_id)
+    db = get_db()
+    membership = db.classroom_members.find_one({"classroom_id": c_oid, "student_id": uid}) if c_oid else None
+    cls_doc = db.classrooms.find_one({"_id": c_oid}, {"class_name": 1, "class_code": 1}) if membership else None
 
-    if not membership:
-        conn.close()
+    if not membership or not cls_doc:
         if request.is_json:
             return jsonify({"status": "error", "message": "You are not enrolled in this classroom."}), 404
         flash("Classroom membership not found.", "warning")
         return redirect(url_for("settings"))
 
-    with conn:
-        conn.execute("DELETE FROM resource_views WHERE classroom_id = ? AND student_id = ?", (class_id, uid))
-        conn.execute(
-            """DELETE FROM notifications
-               WHERE user_id = ? AND notif_type = 'vclass'
-                 AND reference_id IN (SELECT id FROM vclass_sessions WHERE classroom_id = ?)""",
-            (uid, class_id),
-        )
-        conn.execute("DELETE FROM classroom_members WHERE classroom_id = ? AND student_id = ?", (class_id, uid))
+    db.resource_views.delete_many({"classroom_id": c_oid, "student_id": uid})
+    vc_ids = [s["_id"] for s in db.vclass_sessions.find({"classroom_id": c_oid}, {"_id": 1})]
+    if vc_ids:
+        db.notifications.delete_many({"user_id": uid, "notif_type": "vclass", "reference_id": {"$in": vc_ids}})
+    db.classroom_members.delete_one({"classroom_id": c_oid, "student_id": uid})
 
-    conn.close()
-    msg = f'Left classroom "{membership["class_name"]}" ({membership["class_code"]}).'
+    msg = f'Left classroom "{cls_doc["class_name"]}" ({cls_doc["class_code"]}).'
     if request.is_json:
-        return jsonify({"status": "ok", "class_id": class_id, "message": msg})
+        return jsonify({"status": "ok", "class_id": str(c_oid), "message": msg})
     flash(msg, "info")
     return redirect(url_for("settings"))
 
@@ -377,34 +347,27 @@ def student_leave_classroom(class_id):
 @router.route("/manage-data")
 @login_required
 def manage_data():
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     user_type = session.get("user_type", "student")
-    conn = get_db()
+    db = get_db()
 
     counts = {
-        "subjects": conn.execute("SELECT COUNT(*) AS c FROM subjects WHERE user_id=?", (uid,)).fetchone()["c"],
-        "tasks": conn.execute("SELECT COUNT(*) AS c FROM tasks WHERE user_id=?", (uid,)).fetchone()["c"],
-        "completed_tasks": conn.execute("SELECT COUNT(*) AS c FROM tasks WHERE user_id=? AND status='Completed'", (uid,)).fetchone()["c"],
-        "study_sessions": conn.execute("SELECT COUNT(*) AS c FROM study_sessions WHERE user_id=?", (uid,)).fetchone()["c"],
-        "schedules": conn.execute("SELECT COUNT(*) AS c FROM schedules WHERE user_id=?", (uid,)).fetchone()["c"],
+        "subjects": db.subjects.count_documents({"user_id": uid}),
+        "tasks": db.tasks.count_documents({"user_id": uid}),
+        "completed_tasks": db.tasks.count_documents({"user_id": uid, "status": "Completed"}),
+        "study_sessions": db.study_sessions.count_documents({"user_id": uid}),
+        "schedules": db.schedules.count_documents({"user_id": uid}),
     }
 
     if user_type == "faculty":
-        created_classrooms = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT id, class_name, class_code, created_at FROM classrooms WHERE faculty_id=? ORDER BY created_at DESC",
-                (uid,),
-            ).fetchall()
-        ]
-        selected_id = request.args.get("classroom_id", type=int)
+        created_classrooms = serialize_list(db.classrooms.find({"faculty_id": uid}).sort("created_at", -1))
+        selected_id = (request.args.get("classroom_id") or "").strip() or None
         if not selected_id and created_classrooms:
             selected_id = created_classrooms[0]["id"]
-        overview = get_classroom_data_overview(conn, selected_id, uid) if selected_id else None
+        overview = get_classroom_data_overview(db, selected_id, uid) if selected_id else None
         if not overview and created_classrooms:
             selected_id = created_classrooms[0]["id"]
-            overview = get_classroom_data_overview(conn, selected_id, uid)
-        conn.close()
+            overview = get_classroom_data_overview(db, selected_id, uid)
         return render_template(
             "manage_data.html",
             user_type="faculty",
@@ -415,8 +378,7 @@ def manage_data():
             summary=None,
         )
 
-    summary = get_student_personal_summary(conn, uid)
-    conn.close()
+    summary = get_student_personal_summary(db, uid)
     return render_template(
         "manage_data.html",
         user_type="student",
@@ -431,44 +393,28 @@ def manage_data():
 @router.route("/manage-data/action", methods=["POST"])
 @login_required
 def manage_data_action():
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     action = request.form.get("action", "").strip()
     confirm = request.form.get("confirm", "").strip().upper()
 
-    action_queries = {
-        "clear_completed_tasks": [
-            ("DELETE FROM tasks WHERE user_id=? AND status='Completed'", (uid,)),
-        ],
-        "clear_tasks": [
-            ("DELETE FROM tasks WHERE user_id=?", (uid,)),
-        ],
-        "clear_sessions": [
-            ("DELETE FROM study_sessions WHERE user_id=?", (uid,)),
-        ],
-        "clear_schedules": [
-            ("DELETE FROM schedules WHERE user_id=?", (uid,)),
-        ],
-        "clear_subjects": [
-            ("DELETE FROM schedules WHERE user_id=?", (uid,)),
-            ("DELETE FROM subjects WHERE user_id=?", (uid,)),
-        ],
-        "clear_notifications": [
-            ("DELETE FROM notifications WHERE user_id=?", (uid,)),
-            ("DELETE FROM notification_reads WHERE user_id=?", (uid,)),
-        ],
-        "clear_practice_quizzes": [
-            ("DELETE FROM quiz_attempts WHERE user_id=?", (uid,)),
-        ],
+    action_ops = {
+        "clear_completed_tasks": [("tasks", {"user_id": uid, "status": "Completed"})],
+        "clear_tasks": [("tasks", {"user_id": uid})],
+        "clear_sessions": [("study_sessions", {"user_id": uid})],
+        "clear_schedules": [("schedules", {"user_id": uid})],
+        "clear_subjects": [("schedules", {"user_id": uid}), ("subjects", {"user_id": uid})],
+        "clear_notifications": [("notifications", {"user_id": uid}), ("notification_reads", {"user_id": uid})],
+        "clear_practice_quizzes": [("quiz_attempts", {"user_id": uid})],
         "reset_all": [
-            ("DELETE FROM schedules WHERE user_id=?", (uid,)),
-            ("DELETE FROM study_sessions WHERE user_id=?", (uid,)),
-            ("DELETE FROM tasks WHERE user_id=?", (uid,)),
-            ("DELETE FROM subjects WHERE user_id=?", (uid,)),
-            ("DELETE FROM quiz_attempts WHERE user_id=?", (uid,)),
+            ("schedules", {"user_id": uid}),
+            ("study_sessions", {"user_id": uid}),
+            ("tasks", {"user_id": uid}),
+            ("subjects", {"user_id": uid}),
+            ("quiz_attempts", {"user_id": uid}),
         ],
     }
 
-    if action not in action_queries:
+    if action not in action_ops:
         flash("Invalid data action.", "danger")
         return redirect(url_for("manage_data"))
 
@@ -476,13 +422,10 @@ def manage_data_action():
         flash("Type DELETE to confirm full reset.", "warning")
         return redirect(url_for("manage_data"))
 
-    conn = get_db()
-    before = conn.total_changes
-    for sql, params in action_queries[action]:
-        conn.execute(sql, params)
-    conn.commit()
-    affected = conn.total_changes - before
-    conn.close()
+    db = get_db()
+    affected = 0
+    for coll_name, query in action_ops[action]:
+        affected += db[coll_name].delete_many(query).deleted_count
 
     if action == "clear_notifications":
         session["read_notifications"] = []
@@ -501,21 +444,18 @@ def manage_data_action():
     return redirect(url_for("manage_data"))
 
 
-@router.route("/faculty/manage-data/<int:class_id>/export")
+@router.route("/faculty/manage-data/<class_id>/export")
 @login_required
 def faculty_manage_data_export(class_id):
     if session.get("user_type") != "faculty":
         return jsonify({"status": "error", "message": "Only faculty can export classroom data."}), 403
 
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
+    c_oid = to_object_id(class_id)
     fmt = (request.args.get("format") or "xlsx").strip().lower()
-    conn = get_db()
-    cls_row = conn.execute(
-        "SELECT class_code FROM classrooms WHERE id = ? AND faculty_id = ?",
-        (class_id, uid),
-    ).fetchone()
+    db = get_db()
+    cls_row = db.classrooms.find_one({"_id": c_oid, "faculty_id": uid}, {"class_code": 1}) if c_oid else None
     if not cls_row:
-        conn.close()
         flash("Classroom not found or unauthorized.", "danger")
         return redirect(url_for("manage_data"))
 
@@ -523,22 +463,20 @@ def faculty_manage_data_export(class_id):
     stamp = date.today().strftime("%Y%m%d")
 
     if fmt == "csv":
-        csv_text = export_classroom_csv(conn, class_id, uid)
-        conn.close()
+        csv_text = export_classroom_csv(db, c_oid, uid)
         resp = make_response(csv_text or "")
         resp.headers["Content-Disposition"] = f"attachment; filename=classroom_{code}_{stamp}.csv"
         resp.mimetype = "text/csv; charset=utf-8"
         return resp
 
-    xlsx_bytes = export_classroom_xlsx(conn, class_id, uid)
-    conn.close()
+    xlsx_bytes = export_classroom_xlsx(db, c_oid, uid)
     resp = make_response(xlsx_bytes or b"")
     resp.headers["Content-Disposition"] = f"attachment; filename=classroom_{code}_{stamp}.xlsx"
     resp.mimetype = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     return resp
 
 
-@router.route("/faculty/manage-data/<int:class_id>/clear", methods=["POST"])
+@router.route("/faculty/manage-data/<class_id>/clear", methods=["POST"])
 @login_required
 def faculty_manage_data_clear(class_id):
     if session.get("user_type") != "faculty":
@@ -564,11 +502,10 @@ def faculty_manage_data_clear(class_id):
         flash("Select at least one data category to clear.", "warning")
         return redirect(url_for("manage_data", classroom_id=class_id))
 
-    conn = get_db()
+    db = get_db()
     summary = clear_classroom_categories(
-        conn, class_id, uid, valid_cats, resolve_upload_folder(), socketio=socketio
+        db, class_id, uid, valid_cats, resolve_upload_folder(), socketio=socketio
     )
-    conn.close()
 
     if summary is None:
         if request.is_json:
@@ -584,7 +521,7 @@ def faculty_manage_data_clear(class_id):
     return redirect(url_for("manage_data", classroom_id=class_id))
 
 
-@router.route("/faculty/manage-data/<int:class_id>/delete-classroom", methods=["POST", "DELETE"])
+@router.route("/faculty/manage-data/<class_id>/delete-classroom", methods=["POST", "DELETE"])
 @login_required
 def faculty_manage_data_delete_classroom(class_id):
     if session.get("user_type") != "faculty":
@@ -593,35 +530,30 @@ def faculty_manage_data_delete_classroom(class_id):
         flash("Only faculty can delete classrooms.", "danger")
         return redirect(url_for("manage_data"))
 
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
+    c_oid = to_object_id(class_id)
     if request.is_json:
         confirm_code = (request.get_json(silent=True) or {}).get("confirm_code", "")
     else:
         confirm_code = request.form.get("confirm_code", "")
     confirm_code = str(confirm_code).strip().upper()
 
-    conn = get_db()
-    cls_row = conn.execute(
-        "SELECT id, class_name, class_code FROM classrooms WHERE id = ? AND faculty_id = ?",
-        (class_id, uid),
-    ).fetchone()
+    db = get_db()
+    cls_row = db.classrooms.find_one({"_id": c_oid, "faculty_id": uid}) if c_oid else None
     if not cls_row:
-        conn.close()
         if request.is_json:
             return jsonify({"status": "error", "message": "Classroom not found or unauthorized."}), 404
         flash("Classroom not found or unauthorized.", "danger")
         return redirect(url_for("manage_data"))
 
-    if not confirm_code or confirm_code != (cls_row["class_code"] or "").strip().upper():
-        conn.close()
-        msg = f'Class Code confirmation did not match "{cls_row["class_code"]}". Deletion cancelled.'
+    if not confirm_code or confirm_code != (cls_row.get("class_code") or "").strip().upper():
+        msg = f'Class Code confirmation did not match "{cls_row.get("class_code", "")}". Deletion cancelled.'
         if request.is_json:
             return jsonify({"status": "error", "message": msg}), 400
         flash(msg, "warning")
         return redirect(url_for("manage_data", classroom_id=class_id))
 
-    deleted = delete_classroom_cascade(conn, class_id, uid, resolve_upload_folder())
-    conn.close()
+    deleted = delete_classroom_cascade(db, c_oid, uid, resolve_upload_folder())
 
     msg = f'Classroom "{deleted["class_name"]}" ({deleted["class_code"]}) and all its files/records were permanently deleted.'
     if request.is_json:
@@ -637,17 +569,15 @@ def student_manage_data_export():
     fmt = (request.args.get("format") or "json").strip().lower()
     stamp = date.today().strftime("%Y%m%d")
 
-    conn = get_db()
+    db = get_db()
     if fmt == "csv":
-        csv_text = export_student_data_csv(conn, uid)
-        conn.close()
+        csv_text = export_student_data_csv(db, uid)
         resp = make_response(csv_text)
         resp.headers["Content-Disposition"] = f"attachment; filename=student_data_{uid}_{stamp}.csv"
         resp.mimetype = "text/csv; charset=utf-8"
         return resp
 
-    payload = export_student_data_json(conn, uid)
-    conn.close()
+    payload = export_student_data_json(db, uid)
     resp = make_response(json.dumps(payload, indent=2, default=str))
     resp.headers["Content-Disposition"] = f"attachment; filename=student_data_{uid}_{stamp}.json"
     resp.mimetype = "application/json; charset=utf-8"

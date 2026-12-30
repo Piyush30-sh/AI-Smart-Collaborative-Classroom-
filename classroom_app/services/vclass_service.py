@@ -10,6 +10,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from classroom_app.utils.mongo_helpers import serialize_doc, to_object_id
+
 MAX_VCLASS_WARNINGS = 5
 
 
@@ -42,17 +44,22 @@ def generate_vclass_room_name(class_code: str) -> str:
 
 
 def create_vclass_session(
-    conn,
-    faculty_id: int,
-    classroom_id: int,
+    db,
+    faculty_id,
+    classroom_id,
     title: str,
     proctored: bool = False,
-) -> int:
+) -> str:
     """Create a live V-Class session, seed attendance rows, and notify enrolled students."""
-    classroom = conn.execute(
-        "SELECT id, class_name, class_code FROM classrooms WHERE id = ? AND faculty_id = ?",
-        (classroom_id, faculty_id),
-    ).fetchone()
+    c_oid = to_object_id(classroom_id)
+    f_oid = to_object_id(faculty_id)
+    if not c_oid or not f_oid:
+        raise ValueError("Classroom not found or unauthorized.")
+
+    classroom = db.classrooms.find_one(
+        {"_id": c_oid, "faculty_id": f_oid},
+        {"class_name": 1, "class_code": 1},
+    )
     if not classroom:
         raise ValueError("Classroom not found or unauthorized.")
 
@@ -61,137 +68,159 @@ def create_vclass_session(
     started_at = _now_str()
     proctored_int = 1 if proctored else 0
 
-    cur = conn.execute(
-        """INSERT INTO vclass_sessions (
-               classroom_id, faculty_id, class_code, title, room_name, proctored, is_live, started_at
-           ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)""",
-        (classroom_id, faculty_id, class_code, title, room_name, proctored_int, started_at),
-    )
-    session_id = cur.lastrowid
+    inserted = db.vclass_sessions.insert_one({
+        "classroom_id": c_oid,
+        "faculty_id": f_oid,
+        "class_code": class_code,
+        "title": title,
+        "room_name": room_name,
+        "proctored": proctored_int,
+        "is_live": 1,
+        "started_at": started_at,
+        "ended_at": None,
+    })
+    session_oid = inserted.inserted_id
+    session_id = str(session_oid)
 
-    members = conn.execute(
-        "SELECT student_id FROM classroom_members WHERE classroom_id = ?",
-        (classroom_id,),
-    ).fetchall()
-
+    members = list(db.classroom_members.find({"classroom_id": c_oid}, {"student_id": 1}))
     notif_title = f"Live V-Class • {classroom['class_name']}"
     notif_msg = f"Live V-Class started: {title} — Join now"
     join_url = f"/vclass/{session_id}"
 
     for m in members:
-        sid = m["student_id"]
-        conn.execute(
-            """INSERT OR IGNORE INTO vclass_attendance (session_id, student_id, status)
-               VALUES (?, ?, 'Absent')""",
-            (session_id, sid),
+        sid = m.get("student_id")
+        if not sid:
+            continue
+        db.vclass_attendance.update_one(
+            {"session_id": session_oid, "student_id": sid},
+            {
+                "$setOnInsert": {
+                    "session_id": session_oid,
+                    "student_id": sid,
+                    "status": "Absent",
+                    "joined_at": None,
+                    "left_at": None,
+                    "last_heartbeat_at": None,
+                    "warning_count": 0,
+                    "removed_for_violation": 0,
+                    "notes": "",
+                }
+            },
+            upsert=True,
         )
-        conn.execute(
-            """INSERT INTO notifications (
-                   user_id, notif_type, title, message, link_url, reference_id, is_read, created_at
-               ) VALUES (?, 'vclass', ?, ?, ?, ?, 0, ?)""",
-            (sid, notif_title, notif_msg, join_url, session_id, started_at),
-        )
+        db.notifications.insert_one({
+            "user_id": sid,
+            "notif_type": "vclass",
+            "title": notif_title,
+            "message": notif_msg,
+            "link_url": join_url,
+            "reference_id": session_oid,
+            "is_read": 0,
+            "created_at": started_at,
+        })
 
-    conn.commit()
     return session_id
 
 
-def record_student_join(conn, session_id: int, student_id: int) -> Dict[str, Any]:
+def record_student_join(db, session_id, student_id) -> Dict[str, Any]:
     """Mark an enrolled student as Present and record initial joined_at timestamp."""
-    now = _now_str()
-    existing = conn.execute(
-        "SELECT * FROM vclass_attendance WHERE session_id = ? AND student_id = ?",
-        (session_id, student_id),
-    ).fetchone()
+    s_oid = to_object_id(session_id)
+    u_oid = to_object_id(student_id)
+    if not s_oid or not u_oid:
+        return {}
 
-    if existing and int(existing["removed_for_violation"] or 0) == 1:
-        return dict(existing)
+    now = _now_str()
+    existing = db.vclass_attendance.find_one({"session_id": s_oid, "student_id": u_oid})
+
+    if existing and int(existing.get("removed_for_violation") or 0) == 1:
+        return serialize_doc(existing) or {}
 
     if not existing:
-        conn.execute(
-            """INSERT INTO vclass_attendance (
-                   session_id, student_id, status, joined_at, last_heartbeat_at
-               ) VALUES (?, ?, 'Present', ?, ?)""",
-            (session_id, student_id, now, now),
-        )
+        db.vclass_attendance.insert_one({
+            "session_id": s_oid,
+            "student_id": u_oid,
+            "status": "Present",
+            "joined_at": now,
+            "left_at": None,
+            "last_heartbeat_at": now,
+            "warning_count": 0,
+            "removed_for_violation": 0,
+            "notes": "",
+        })
     else:
-        conn.execute(
-            """UPDATE vclass_attendance
-               SET status = 'Present',
-                   joined_at = COALESCE(joined_at, ?),
-                   left_at = NULL,
-                   last_heartbeat_at = ?
-               WHERE id = ?""",
-            (now, now, existing["id"]),
+        db.vclass_attendance.update_one(
+            {"_id": existing["_id"]},
+            {
+                "$set": {
+                    "status": "Present",
+                    "joined_at": existing.get("joined_at") or now,
+                    "left_at": None,
+                    "last_heartbeat_at": now,
+                }
+            },
         )
-    conn.commit()
 
-    # Mark matching V-Class notification as read for this student
-    conn.execute(
-        """UPDATE notifications
-           SET is_read = 1
-           WHERE user_id = ? AND notif_type = 'vclass' AND reference_id = ?""",
-        (student_id, session_id),
+    db.notifications.update_many(
+        {"user_id": u_oid, "notif_type": "vclass", "reference_id": s_oid},
+        {"$set": {"is_read": 1}},
     )
-    conn.commit()
 
-    row = conn.execute(
-        "SELECT * FROM vclass_attendance WHERE session_id = ? AND student_id = ?",
-        (session_id, student_id),
-    ).fetchone()
-    return dict(row) if row else {}
+    row = db.vclass_attendance.find_one({"session_id": s_oid, "student_id": u_oid})
+    return serialize_doc(row) if row else {}
 
 
-def record_student_leave(conn, session_id: int, student_id: int) -> None:
+def record_student_leave(db, session_id, student_id) -> None:
     """Record student leave timestamp if they had joined and were not already marked left."""
+    s_oid = to_object_id(session_id)
+    u_oid = to_object_id(student_id)
+    if not s_oid or not u_oid:
+        return
     now = _now_str()
-    conn.execute(
-        """UPDATE vclass_attendance
-           SET left_at = COALESCE(left_at, ?)
-           WHERE session_id = ? AND student_id = ? AND joined_at IS NOT NULL""",
-        (now, session_id, student_id),
+    db.vclass_attendance.update_one(
+        {
+            "session_id": s_oid,
+            "student_id": u_oid,
+            "joined_at": {"$ne": None},
+            "left_at": None,
+        },
+        {"$set": {"left_at": now}},
     )
-    conn.commit()
 
 
 def log_vclass_warning(
-    conn,
-    session_id: int,
-    student_id: int,
+    db,
+    session_id,
+    student_id,
     reason: str = "Face not detected for 3+ seconds",
 ) -> Dict[str, Any]:
     """Increment face-detection warning count and remove student at 5 warnings."""
-    session_row = conn.execute(
-        "SELECT * FROM vclass_sessions WHERE id = ?",
-        (session_id,),
-    ).fetchone()
+    s_oid = to_object_id(session_id)
+    u_oid = to_object_id(student_id)
+    if not s_oid or not u_oid:
+        return {"error": "Session not found", "status_code": 404}
+
+    session_row = db.vclass_sessions.find_one({"_id": s_oid})
     if not session_row:
         return {"error": "Session not found", "status_code": 404}
 
-    att = conn.execute(
-        "SELECT * FROM vclass_attendance WHERE session_id = ? AND student_id = ?",
-        (session_id, student_id),
-    ).fetchone()
+    att = db.vclass_attendance.find_one({"session_id": s_oid, "student_id": u_oid})
     if not att:
-        record_student_join(conn, session_id, student_id)
-        att = conn.execute(
-            "SELECT * FROM vclass_attendance WHERE session_id = ? AND student_id = ?",
-            (session_id, student_id),
-        ).fetchone()
+        record_student_join(db, s_oid, u_oid)
+        att = db.vclass_attendance.find_one({"session_id": s_oid, "student_id": u_oid})
 
-    if int(att["removed_for_violation"] or 0) == 1:
+    if att and int(att.get("removed_for_violation") or 0) == 1:
         return {
             "status": "ok",
-            "warning_count": int(att["warning_count"] or MAX_VCLASS_WARNINGS),
+            "warning_count": int(att.get("warning_count") or MAX_VCLASS_WARNINGS),
             "max_warnings": MAX_VCLASS_WARNINGS,
             "removed": True,
             "message": "You were removed from the V-Class after 5 face-detection warnings.",
         }
 
-    if int(session_row["is_live"] or 0) == 0:
+    if int(session_row.get("is_live") or 0) == 0:
         return {
             "status": "ended",
-            "warning_count": int(att["warning_count"] or 0),
+            "warning_count": int((att or {}).get("warning_count") or 0),
             "max_warnings": MAX_VCLASS_WARNINGS,
             "removed": False,
             "is_live": False,
@@ -199,40 +228,40 @@ def log_vclass_warning(
         }
 
     now = _now_str()
-    new_count = min(MAX_VCLASS_WARNINGS, int(att["warning_count"] or 0) + 1)
+    new_count = min(MAX_VCLASS_WARNINGS, int((att or {}).get("warning_count") or 0) + 1)
     removed = new_count >= MAX_VCLASS_WARNINGS
 
-    conn.execute(
-        """INSERT INTO vclass_warnings (session_id, student_id, warning_number, reason, created_at)
-           VALUES (?, ?, ?, ?, ?)""",
-        (session_id, student_id, new_count, reason, now),
-    )
+    db.vclass_warnings.insert_one({
+        "session_id": s_oid,
+        "student_id": u_oid,
+        "warning_number": new_count,
+        "reason": reason,
+        "created_at": now,
+    })
 
     if removed:
         note_text = f"Removed after {new_count} face-detection warnings ({reason})"
-        conn.execute(
-            """UPDATE vclass_attendance
-               SET warning_count = ?,
-                   removed_for_violation = 1,
-                   status = 'Removed',
-                   left_at = ?,
-                   notes = ?
-               WHERE id = ?""",
-            (new_count, now, note_text, att["id"]),
+        db.vclass_attendance.update_one(
+            {"_id": att["_id"]},
+            {
+                "$set": {
+                    "warning_count": new_count,
+                    "removed_for_violation": 1,
+                    "status": "Removed",
+                    "left_at": now,
+                    "notes": note_text,
+                }
+            },
         )
         msg = "You were removed from the V-Class after 5 face-detection warnings."
     else:
         note_text = f"Face-detection warnings: {new_count}/{MAX_VCLASS_WARNINGS}"
-        conn.execute(
-            """UPDATE vclass_attendance
-               SET warning_count = ?,
-                   notes = ?
-               WHERE id = ?""",
-            (new_count, note_text, att["id"]),
+        db.vclass_attendance.update_one(
+            {"_id": att["_id"]},
+            {"$set": {"warning_count": new_count, "notes": note_text}},
         )
         msg = f"Warning {new_count}/{MAX_VCLASS_WARNINGS}: Face not detected! Please stay in front of the camera."
 
-    conn.commit()
     return {
         "status": "ok",
         "warning_count": new_count,
@@ -244,102 +273,94 @@ def log_vclass_warning(
     }
 
 
-def end_vclass_session(conn, session_id: int, faculty_id: int) -> Optional[Dict[str, Any]]:
+def end_vclass_session(db, session_id, faculty_id) -> Optional[Dict[str, Any]]:
     """Mark a V-Class session as ended and finalize active participants' leave times."""
-    row = conn.execute(
-        "SELECT * FROM vclass_sessions WHERE id = ? AND faculty_id = ?",
-        (session_id, faculty_id),
-    ).fetchone()
+    s_oid = to_object_id(session_id)
+    f_oid = to_object_id(faculty_id)
+    if not s_oid or not f_oid:
+        return None
+
+    row = db.vclass_sessions.find_one({"_id": s_oid, "faculty_id": f_oid})
     if not row:
         return None
 
     now = _now_str()
-    if int(row["is_live"] or 0) == 1:
-        conn.execute(
-            "UPDATE vclass_sessions SET is_live = 0, ended_at = ? WHERE id = ?",
-            (now, session_id),
+    if int(row.get("is_live") or 0) == 1:
+        db.vclass_sessions.update_one(
+            {"_id": s_oid},
+            {"$set": {"is_live": 0, "ended_at": now}},
         )
-        conn.execute(
-            """UPDATE vclass_attendance
-               SET left_at = COALESCE(left_at, ?)
-               WHERE session_id = ? AND joined_at IS NOT NULL AND left_at IS NULL""",
-            (now, session_id),
+        db.vclass_attendance.update_many(
+            {"session_id": s_oid, "joined_at": {"$ne": None}, "left_at": None},
+            {"$set": {"left_at": now}},
         )
-        conn.execute(
-            """UPDATE notifications
-               SET is_read = 1
-               WHERE notif_type = 'vclass' AND reference_id = ?""",
-            (session_id,),
+        db.notifications.update_many(
+            {"notif_type": "vclass", "reference_id": s_oid},
+            {"$set": {"is_read": 1}},
         )
-        conn.commit()
 
-    updated = conn.execute("SELECT * FROM vclass_sessions WHERE id = ?", (session_id,)).fetchone()
-    return dict(updated) if updated else None
+    updated = db.vclass_sessions.find_one({"_id": s_oid})
+    return serialize_doc(updated) if updated else None
 
 
-def delete_vclass_session(conn, session_id: int, faculty_id: int) -> Optional[Dict[str, Any]]:
+def delete_vclass_session(db, session_id, faculty_id) -> Optional[Dict[str, Any]]:
     """Permanently delete a faculty-owned V-Class session and all associated logs/notifications."""
-    row = conn.execute(
-        "SELECT * FROM vclass_sessions WHERE id = ? AND faculty_id = ?",
-        (session_id, faculty_id),
-    ).fetchone()
+    s_oid = to_object_id(session_id)
+    f_oid = to_object_id(faculty_id)
+    if not s_oid or not f_oid:
+        return None
+
+    row = db.vclass_sessions.find_one({"_id": s_oid, "faculty_id": f_oid})
     if not row:
         return None
 
-    notif_ids = conn.execute(
-        "SELECT id FROM notifications WHERE notif_type = 'vclass' AND reference_id = ?",
-        (session_id,),
-    ).fetchall()
-    for n in notif_ids:
-        conn.execute("DELETE FROM notification_reads WHERE notif_id = ?", (f"vclassnotif-{n['id']}",))
-
-    conn.execute(
-        "DELETE FROM notifications WHERE notif_type = 'vclass' AND reference_id = ?",
-        (session_id,),
+    notif_docs = list(
+        db.notifications.find({"notif_type": "vclass", "reference_id": s_oid}, {"_id": 1})
     )
-    conn.execute("DELETE FROM vclass_warnings WHERE session_id = ?", (session_id,))
-    conn.execute("DELETE FROM vclass_attendance WHERE session_id = ?", (session_id,))
-    conn.execute(
-        "DELETE FROM vclass_sessions WHERE id = ? AND faculty_id = ?",
-        (session_id, faculty_id),
-    )
-    conn.commit()
-    return dict(row)
+    notif_read_keys = [f"vclassnotif-{n['_id']}" for n in notif_docs]
+    if notif_read_keys:
+        db.notification_reads.delete_many({"notif_id": {"$in": notif_read_keys}})
 
-    updated = conn.execute("SELECT * FROM vclass_sessions WHERE id = ?", (session_id,)).fetchone()
-    return dict(updated) if updated else None
+    db.notifications.delete_many({"notif_type": "vclass", "reference_id": s_oid})
+    db.vclass_warnings.delete_many({"session_id": s_oid})
+    db.vclass_attendance.delete_many({"session_id": s_oid})
+    db.vclass_sessions.delete_one({"_id": s_oid, "faculty_id": f_oid})
+    return serialize_doc(row)
 
 
-def get_vclass_attendance_roster(conn, session_row) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+def get_vclass_attendance_roster(db, session_row) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
     """Build student-wise attendance & warning roster along with summary counts."""
-    session_id = session_row["id"]
-    classroom_id = session_row["classroom_id"]
+    session_oid = to_object_id(session_row.get("_id") or session_row.get("id"))
+    classroom_oid = to_object_id(session_row.get("classroom_id"))
+    if not session_oid or not classroom_oid:
+        return [], {
+            "total_enrolled": 0,
+            "total_present": 0,
+            "total_absent": 0,
+            "total_removed": 0,
+            "total_warnings": 0,
+        }
 
-    # Ensure every currently enrolled student has an attendance record
-    members = conn.execute(
-        """SELECT u.id AS student_id, u.name AS student_name, u.email AS student_email, u.avatar
-           FROM classroom_members cm
-           JOIN users u ON u.id = cm.student_id
-           WHERE cm.classroom_id = ?
-           ORDER BY u.name COLLATE NOCASE""",
-        (classroom_id,),
-    ).fetchall()
+    members = list(db.classroom_members.find({"classroom_id": classroom_oid}, {"student_id": 1}))
+    att_docs = list(db.vclass_attendance.find({"session_id": session_oid}))
 
-    member_ids = {m["student_id"] for m in members}
-    att_rows = conn.execute(
-        """SELECT va.*, u.name AS student_name, u.email AS student_email, u.avatar
-           FROM vclass_attendance va
-           JOIN users u ON u.id = va.student_id
-           WHERE va.session_id = ?
-           ORDER BY u.name COLLATE NOCASE""",
-        (session_id,),
-    ).fetchall()
-    att_by_sid = {r["student_id"]: dict(r) for r in att_rows}
+    all_student_oids = list(
+        {m["student_id"] for m in members if m.get("student_id")}
+        | {a["student_id"] for a in att_docs if a.get("student_id")}
+    )
+    users_by_id = {
+        u["_id"]: u
+        for u in db.users.find({"_id": {"$in": all_student_oids}}, {"name": 1, "email": 1, "avatar": 1})
+    }
 
-    end_ref = _parse_dt(session_row["ended_at"]) or datetime.now()
+    member_ids = {m["student_id"] for m in members if m.get("student_id") in users_by_id}
+    att_by_sid = {a["student_id"]: a for a in att_docs}
+
+    end_ref = _parse_dt(session_row.get("ended_at")) or datetime.now()
+    is_live = int(session_row.get("is_live") or 0) == 1
     roster: List[Dict[str, Any]] = []
 
-    def _append_student(sid: int, sname: str, semail: str, savatar: str, att: Optional[Dict[str, Any]]):
+    def _append_student(sid_str: str, sname: str, semail: str, savatar: str, att: Optional[Dict[str, Any]]):
         if att:
             removed = int(att.get("removed_for_violation") or 0) == 1
             joined_dt = _parse_dt(att.get("joined_at"))
@@ -353,12 +374,12 @@ def get_vclass_attendance_roster(conn, session_row) -> Tuple[List[Dict[str, Any]
 
             duration_mins = 0.0
             if joined_dt:
-                effective_end = left_dt or (end_ref if int(session_row["is_live"] or 0) == 0 else datetime.now())
+                effective_end = left_dt or (end_ref if not is_live else datetime.now())
                 secs = max(0.0, (effective_end - joined_dt).total_seconds())
                 duration_mins = round(secs / 60.0, 1)
 
             roster.append({
-                "student_id": sid,
+                "student_id": sid_str,
                 "student_name": sname,
                 "student_email": semail,
                 "avatar": savatar or "",
@@ -369,11 +390,11 @@ def get_vclass_attendance_roster(conn, session_row) -> Tuple[List[Dict[str, Any]
                 "warning_count": int(att.get("warning_count") or 0),
                 "removed_for_violation": removed,
                 "notes": att.get("notes") or "",
-                "is_currently_online": bool(joined_dt and not left_dt and not removed and int(session_row["is_live"] or 0) == 1),
+                "is_currently_online": bool(joined_dt and not left_dt and not removed and is_live),
             })
         else:
             roster.append({
-                "student_id": sid,
+                "student_id": sid_str,
                 "student_name": sname,
                 "student_email": semail,
                 "avatar": savatar or "",
@@ -387,14 +408,18 @@ def get_vclass_attendance_roster(conn, session_row) -> Tuple[List[Dict[str, Any]
                 "is_currently_online": False,
             })
 
-    for m in members:
-        sid = m["student_id"]
-        _append_student(sid, m["student_name"], m["student_email"], m["avatar"] or "", att_by_sid.get(sid))
+    sorted_member_ids = sorted(member_ids, key=lambda oid: (users_by_id[oid].get("name") or "").lower())
+    for sid_oid in sorted_member_ids:
+        u = users_by_id[sid_oid]
+        _append_student(str(sid_oid), u.get("name", ""), u.get("email", ""), u.get("avatar") or "", att_by_sid.get(sid_oid))
 
-    # Include any attendance record whose student was later unenrolled
-    for sid, att in att_by_sid.items():
-        if sid not in member_ids:
-            _append_student(sid, att["student_name"], att["student_email"], att.get("avatar") or "", att)
+    extra_sids = sorted(
+        [sid for sid in att_by_sid if sid not in member_ids and sid in users_by_id],
+        key=lambda oid: (users_by_id[oid].get("name") or "").lower(),
+    )
+    for sid_oid in extra_sids:
+        u = users_by_id[sid_oid]
+        _append_student(str(sid_oid), u.get("name", ""), u.get("email", ""), u.get("avatar") or "", att_by_sid[sid_oid])
 
     summary = {
         "total_enrolled": len(roster),
@@ -406,57 +431,98 @@ def get_vclass_attendance_roster(conn, session_row) -> Tuple[List[Dict[str, Any]
     return roster, summary
 
 
-def fetch_student_live_vclasses(conn, student_id: int) -> List[Dict[str, Any]]:
+def fetch_student_live_vclasses(db, student_id) -> List[Dict[str, Any]]:
     """Return live V-Class sessions for classrooms the student is enrolled in."""
-    rows = conn.execute(
-        """SELECT vs.*, c.class_name, u.name AS faculty_name,
-                  COALESCE(va.removed_for_violation, 0) AS removed_for_violation,
-                  COALESCE(va.warning_count, 0) AS warning_count
-           FROM vclass_sessions vs
-           JOIN classrooms c ON c.id = vs.classroom_id
-           JOIN classroom_members cm ON cm.classroom_id = c.id AND cm.student_id = ?
-           JOIN users u ON u.id = vs.faculty_id
-           LEFT JOIN vclass_attendance va ON va.session_id = vs.id AND va.student_id = ?
-           WHERE vs.is_live = 1
-           ORDER BY vs.id DESC""",
-        (student_id, student_id),
-    ).fetchall()
-    return [dict(r) for r in rows]
+    u_oid = to_object_id(student_id)
+    if not u_oid:
+        return []
+
+    enrolled_cids = [
+        m["classroom_id"]
+        for m in db.classroom_members.find({"student_id": u_oid}, {"classroom_id": 1})
+        if m.get("classroom_id")
+    ]
+    if not enrolled_cids:
+        return []
+
+    sessions = list(
+        db.vclass_sessions.find({"classroom_id": {"$in": enrolled_cids}, "is_live": 1}).sort("_id", -1)
+    )
+    if not sessions:
+        return []
+
+    c_ids = list({s["classroom_id"] for s in sessions})
+    f_ids = list({s["faculty_id"] for s in sessions})
+    s_ids = [s["_id"] for s in sessions]
+
+    classes_by_id = {c["_id"]: c for c in db.classrooms.find({"_id": {"$in": c_ids}}, {"class_name": 1})}
+    faculty_by_id = {u["_id"]: u for u in db.users.find({"_id": {"$in": f_ids}}, {"name": 1})}
+    att_by_session = {
+        a["session_id"]: a
+        for a in db.vclass_attendance.find({"session_id": {"$in": s_ids}, "student_id": u_oid})
+    }
+
+    results = []
+    for s in sessions:
+        doc = serialize_doc(s)
+        cls = classes_by_id.get(s["classroom_id"], {})
+        fac = faculty_by_id.get(s["faculty_id"], {})
+        att = att_by_session.get(s["_id"], {})
+        doc["class_name"] = cls.get("class_name", "")
+        doc["faculty_name"] = fac.get("name", "")
+        doc["removed_for_violation"] = int(att.get("removed_for_violation") or 0)
+        doc["warning_count"] = int(att.get("warning_count") or 0)
+        results.append(doc)
+    return results
 
 
-def fetch_faculty_vclass_sessions(conn, faculty_id: int, limit: int = 12) -> List[Dict[str, Any]]:
+def fetch_faculty_vclass_sessions(db, faculty_id, limit: int = 12) -> List[Dict[str, Any]]:
     """Return a faculty user's live and recent V-Class sessions with attendance counts."""
-    rows = conn.execute(
-        """SELECT vs.*, c.class_name,
-                  (SELECT COUNT(*) FROM classroom_members cm WHERE cm.classroom_id = vs.classroom_id) AS enrolled_count,
-                  (SELECT COUNT(*) FROM vclass_attendance va WHERE va.session_id = vs.id AND va.status = 'Present') AS present_count,
-                  (SELECT COUNT(*) FROM vclass_attendance va WHERE va.session_id = vs.id AND va.removed_for_violation = 1) AS removed_count
-           FROM vclass_sessions vs
-           JOIN classrooms c ON c.id = vs.classroom_id
-           WHERE vs.faculty_id = ?
-           ORDER BY vs.is_live DESC, vs.id DESC
-           LIMIT ?""",
-        (faculty_id, limit),
-    ).fetchall()
-    return [dict(r) for r in rows]
+    f_oid = to_object_id(faculty_id)
+    if not f_oid:
+        return []
+
+    sessions = list(
+        db.vclass_sessions.find({"faculty_id": f_oid})
+        .sort([("is_live", -1), ("_id", -1)])
+        .limit(limit)
+    )
+    if not sessions:
+        return []
+
+    c_ids = list({s["classroom_id"] for s in sessions})
+    classes_by_id = {c["_id"]: c for c in db.classrooms.find({"_id": {"$in": c_ids}}, {"class_name": 1})}
+
+    results = []
+    for s in sessions:
+        doc = serialize_doc(s)
+        cls = classes_by_id.get(s["classroom_id"], {})
+        doc["class_name"] = cls.get("class_name", "")
+        doc["enrolled_count"] = db.classroom_members.count_documents({"classroom_id": s["classroom_id"]})
+        doc["present_count"] = db.vclass_attendance.count_documents({"session_id": s["_id"], "status": "Present"})
+        doc["removed_count"] = db.vclass_attendance.count_documents({"session_id": s["_id"], "removed_for_violation": 1})
+        results.append(doc)
+    return results
 
 
-def build_vclass_excel_report(conn, session_row) -> bytes:
+def build_vclass_excel_report(db, session_row) -> bytes:
     """Generate a formatted .xlsx attendance and proctoring report for a V-Class session."""
-    faculty_row = conn.execute("SELECT name FROM users WHERE id = ?", (session_row["faculty_id"],)).fetchone()
-    classroom_row = conn.execute("SELECT class_name FROM classrooms WHERE id = ?", (session_row["classroom_id"],)).fetchone()
-    faculty_name = faculty_row["name"] if faculty_row else "Faculty"
-    class_name = classroom_row["class_name"] if classroom_row else ""
+    s_oid = to_object_id(session_row.get("_id") or session_row.get("id"))
+    f_oid = to_object_id(session_row.get("faculty_id"))
+    c_oid = to_object_id(session_row.get("classroom_id"))
 
-    roster, summary = get_vclass_attendance_roster(conn, session_row)
-    warnings = conn.execute(
-        """SELECT vw.*, u.name AS student_name, u.email AS student_email
-           FROM vclass_warnings vw
-           JOIN users u ON u.id = vw.student_id
-           WHERE vw.session_id = ?
-           ORDER BY vw.id ASC""",
-        (session_row["id"],),
-    ).fetchall()
+    faculty_row = db.users.find_one({"_id": f_oid}, {"name": 1}) if f_oid else None
+    classroom_row = db.classrooms.find_one({"_id": c_oid}, {"class_name": 1}) if c_oid else None
+    faculty_name = faculty_row.get("name", "Faculty") if faculty_row else "Faculty"
+    class_name = classroom_row.get("class_name", "") if classroom_row else ""
+
+    roster, summary = get_vclass_attendance_roster(db, session_row)
+    warnings_raw = list(db.vclass_warnings.find({"session_id": s_oid}).sort("_id", 1)) if s_oid else []
+    w_sids = list({w["student_id"] for w in warnings_raw if w.get("student_id")})
+    w_users = {
+        u["_id"]: u
+        for u in db.users.find({"_id": {"$in": w_sids}}, {"name": 1, "email": 1})
+    }
 
     wb = Workbook()
     ws = wb.active
@@ -478,31 +544,29 @@ def build_vclass_excel_report(conn, session_row) -> bytes:
         bottom=Side(style="thin", color="CBD5E1"),
     )
 
-    started_dt = _parse_dt(session_row["started_at"])
-    ended_dt = _parse_dt(session_row["ended_at"])
+    started_dt = _parse_dt(session_row.get("started_at"))
+    ended_dt = _parse_dt(session_row.get("ended_at"))
     date_str = started_dt.strftime("%Y-%m-%d") if started_dt else ""
-    start_time_str = started_dt.strftime("%I:%M %p") if started_dt else (session_row["started_at"] or "")
-    end_time_str = ended_dt.strftime("%I:%M %p") if ended_dt else ("Live" if int(session_row["is_live"] or 0) == 1 else "")
+    start_time_str = started_dt.strftime("%I:%M %p") if started_dt else (session_row.get("started_at") or "")
+    end_time_str = ended_dt.strftime("%I:%M %p") if ended_dt else ("Live" if int(session_row.get("is_live") or 0) == 1 else "")
 
-    # Title
-    ws.append([f"V-Class Attendance & Proctoring Report — {session_row['title']}"])
+    ws.append([f"V-Class Attendance & Proctoring Report — {session_row.get('title', '')}"])
     ws["A1"].font = title_font
     ws.append([])
 
-    # Session Summary section
     ws.append(["Session Summary", ""])
     ws[ws.max_row][0].font = header_font
     ws[ws.max_row][0].fill = header_fill
     ws[ws.max_row][1].fill = header_fill
 
     summary_rows = [
-        ("Class Code", f"{session_row['class_code']}" + (f" ({class_name})" if class_name else "")),
-        ("Session Title", session_row["title"]),
+        ("Class Code", f"{session_row.get('class_code', '')}" + (f" ({class_name})" if class_name else "")),
+        ("Session Title", session_row.get("title", "")),
         ("Faculty Name", faculty_name),
         ("Date", date_str),
         ("Start Time", start_time_str),
         ("End Time", end_time_str),
-        ("Proctored", "Yes" if int(session_row["proctored"] or 0) == 1 else "No"),
+        ("Proctored", "Yes" if int(session_row.get("proctored") or 0) == 1 else "No"),
         ("Total Enrolled", summary["total_enrolled"]),
         ("Total Present", summary["total_present"]),
         ("Total Absent", summary["total_absent"]),
@@ -517,8 +581,6 @@ def build_vclass_excel_report(conn, session_row) -> bytes:
         r[1].border = thin_border
 
     ws.append([])
-
-    # Student Details Table
     ws.append(["Student Details"])
     ws[ws.max_row][0].font = Font(color="0F172A", bold=True, size=12)
 
@@ -548,7 +610,7 @@ def build_vclass_excel_report(conn, session_row) -> bytes:
                 r["student_id"],
                 r["status"],
                 r["joined_at"] or "-",
-                r["left_at"] or ("In Session" if r["status"] == "Present" and int(session_row["is_live"] or 0) == 1 else "-"),
+                r["left_at"] or ("In Session" if r["status"] == "Present" and int(session_row.get("is_live") or 0) == 1 else "-"),
                 r["duration_mins"],
                 r["warning_count"],
                 r["notes"] or "-",
@@ -568,9 +630,8 @@ def build_vclass_excel_report(conn, session_row) -> bytes:
     else:
         ws.append(["No students enrolled in this class.", "", "", "", "", 0, 0, "-"])
 
-    # Warning Log worksheet
     ws_warn = wb.create_sheet(title="Warning Log")
-    ws_warn.append([f"Face-Detection Warning Log — {session_row['title']}"])
+    ws_warn.append([f"Face-Detection Warning Log — {session_row.get('title', '')}"])
     ws_warn["A1"].font = title_font
     ws_warn.append([])
     warn_headers = ["Student Name", "User ID", "Student Email", "Warning #", "Timestamp", "Reason"]
@@ -580,15 +641,16 @@ def build_vclass_excel_report(conn, session_row) -> bytes:
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center", vertical="center")
 
-    if warnings:
-        for w in warnings:
+    if warnings_raw:
+        for w in warnings_raw:
+            wu = w_users.get(w.get("student_id"), {})
             ws_warn.append([
-                w["student_name"],
-                w["student_id"],
-                w["student_email"],
-                w["warning_number"],
-                w["created_at"],
-                w["reason"],
+                wu.get("name", ""),
+                str(w.get("student_id", "")),
+                wu.get("email", ""),
+                w.get("warning_number", 0),
+                w.get("created_at", ""),
+                w.get("reason", ""),
             ])
     else:
         ws_warn.append(["No face-detection warnings recorded during this session."])

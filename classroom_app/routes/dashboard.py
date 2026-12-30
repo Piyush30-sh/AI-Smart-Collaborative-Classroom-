@@ -9,6 +9,7 @@ from classroom_app.router import Router
 from classroom_app.services.classroom_service import enrich_assignment_row
 from classroom_app.services.dashboard_service import build_dashboard_context
 from classroom_app.services.vclass_service import fetch_faculty_vclass_sessions
+from classroom_app.utils.mongo_helpers import serialize_doc, to_object_id
 from utils.productivity_tracker import (
     calculate_productivity_score,
     dismiss_streak_broken_alert,
@@ -48,71 +49,82 @@ def faculty_dashboard():
     if session.get("user_type") != "faculty":
         return redirect(url_for("dashboard"))
 
-    uid = session["user_id"]
-    conn = get_db()
+    uid = to_object_id(session["user_id"])
+    if not uid:
+        return redirect(url_for("login"))
+
+    db = get_db()
     today_str = date.today().strftime("%Y-%m-%d")
 
-    classrooms = conn.execute(
-        """SELECT c.id, c.class_name, c.class_code, c.created_at,
-                  COUNT(DISTINCT cm.student_id) AS student_count
-           FROM classrooms c
-           LEFT JOIN classroom_members cm ON cm.classroom_id = c.id
-           WHERE c.faculty_id = ?
-           GROUP BY c.id
-           ORDER BY c.created_at DESC""",
-        (uid,),
-    ).fetchall()
+    raw_classes = list(db.classrooms.find({"faculty_id": uid}).sort("created_at", -1))
+    classrooms = []
+    enrolled_student_ids = set()
+    class_map = {}
+    for c in raw_classes:
+        c_dict = serialize_doc(c)
+        members = list(db.classroom_members.find({"classroom_id": c["_id"]}, {"student_id": 1}))
+        c_dict["student_count"] = len({m["student_id"] for m in members if m.get("student_id")})
+        for m in members:
+            if m.get("student_id"):
+                enrolled_student_ids.add(m["student_id"])
+        classrooms.append(c_dict)
+        class_map[c["_id"]] = c.get("class_name", "")
 
-    student_count_row = conn.execute(
-        """SELECT COUNT(DISTINCT cm.student_id) AS total
-           FROM classrooms c
-           JOIN classroom_members cm ON cm.classroom_id = c.id
-           WHERE c.faculty_id = ?""",
-        (uid,),
-    ).fetchone()
-    total_students = student_count_row["total"] if student_count_row else 0
+    total_students = len(enrolled_student_ids)
 
-    raw_assignments = conn.execute(
-        """SELECT ca.id, ca.classroom_id, ca.student_id, ca.task_name, ca.subject, ca.deadline,
-                  ca.instructions, ca.status, ca.borrowed, ca.started, ca.created_at, ca.attachment_name,
-                  u.name AS student_name, c.class_name,
-                  sub.id AS submission_id,
-                  sub.submitted_at AS submission_time,
-                  COALESCE(sub.status, '') AS submission_status,
-                  COALESCE(sub.is_late, 0) AS submission_is_late,
-                  COALESCE(sub.grade, '') AS submission_grade
-           FROM classroom_assignments ca
-           JOIN classrooms c ON c.id = ca.classroom_id
-           JOIN users u ON u.id = ca.student_id
-           LEFT JOIN classroom_submissions sub ON sub.assignment_id = ca.id AND sub.student_id = ca.student_id
-           WHERE ca.faculty_id = ?
-           ORDER BY COALESCE(sub.submitted_at, ca.created_at) DESC
-           LIMIT 10""",
-        (uid,),
-    ).fetchall()
-    assignments = [enrich_assignment_row(r) for r in raw_assignments]
+    raw_assigns = list(db.classroom_assignments.find({"faculty_id": uid}))
+    a_ids = [a["_id"] for a in raw_assigns]
+    subs_by_key = {
+        (s["assignment_id"], s["student_id"]): s
+        for s in db.classroom_submissions.find({"assignment_id": {"$in": a_ids}})
+    } if a_ids else {}
+    stu_ids = list({a["student_id"] for a in raw_assigns if a.get("student_id")})
+    users_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": stu_ids}}, {"name": 1})} if stu_ids else {}
 
-    analytics = get_faculty_weekly_analytics(uid, conn)
-    faculty_metrics = get_faculty_activity_metrics(uid, conn)
+    enriched_rows = []
+    for a in raw_assigns:
+        sub = subs_by_key.get((a["_id"], a.get("student_id")))
+        row_dict = {
+            "id": str(a["_id"]),
+            "classroom_id": str(a["classroom_id"]) if a.get("classroom_id") else "",
+            "student_id": str(a["student_id"]) if a.get("student_id") else "",
+            "task_name": a.get("task_name", ""),
+            "subject": a.get("subject", ""),
+            "deadline": a.get("deadline", ""),
+            "instructions": a.get("instructions", ""),
+            "status": a.get("status", ""),
+            "borrowed": a.get("borrowed", 0),
+            "started": a.get("started", 0),
+            "created_at": a.get("created_at", ""),
+            "attachment_name": a.get("attachment_name", ""),
+            "student_name": users_map.get(a.get("student_id"), ""),
+            "class_name": class_map.get(a.get("classroom_id"), ""),
+            "submission_id": str(sub["_id"]) if sub else None,
+            "submission_time": sub.get("submitted_at") if sub else None,
+            "submission_status": (sub.get("status") or "") if sub else "",
+            "submission_is_late": int(sub.get("is_late") or 0) if sub else 0,
+            "submission_grade": (sub.get("grade") or "") if sub else "",
+            "_sort_ts": str((sub.get("submitted_at") if sub else None) or a.get("created_at") or ""),
+        }
+        enriched_rows.append(row_dict)
+
+    enriched_rows.sort(key=lambda r: r["_sort_ts"], reverse=True)
+    assignments = [enrich_assignment_row(r) for r in enriched_rows[:10]]
+
+    analytics = get_faculty_weekly_analytics(uid, db)
+    faculty_metrics = get_faculty_activity_metrics(uid, db)
     engagement_score = faculty_metrics["engagement_score"]
     faculty_streak = faculty_metrics["faculty_streak"]
     faculty_today_hours = faculty_metrics["faculty_today_hours"]
 
-    faculty_tests_count = conn.execute(
-        "SELECT COUNT(*) AS c FROM tests WHERE faculty_id = ?",
-        (uid,),
-    ).fetchone()["c"]
-    faculty_terminated_count = conn.execute(
-        """SELECT COUNT(*) AS c
-           FROM test_attempts a
-           JOIN tests t ON t.id = a.test_id
-           WHERE t.faculty_id = ? AND a.status = ?""",
-        (uid, TEST_STATUS_TERMINATED),
-    ).fetchone()["c"]
+    test_ids = [t["_id"] for t in db.tests.find({"faculty_id": uid}, {"_id": 1})]
+    faculty_tests_count = len(test_ids)
+    faculty_terminated_count = (
+        db.test_attempts.count_documents({"test_id": {"$in": test_ids}, "status": TEST_STATUS_TERMINATED})
+        if test_ids else 0
+    )
 
-    vclass_sessions = fetch_faculty_vclass_sessions(conn, uid, limit=12)
-
-    conn.close()
+    vclass_sessions = fetch_faculty_vclass_sessions(db, uid, limit=12)
 
     return render_template(
         "faculty_dashboard.html",
@@ -133,65 +145,54 @@ def faculty_dashboard():
 @router.route("/resources")
 @login_required
 def resources():
-    uid = session["user_id"]
+    uid = to_object_id(session["user_id"])
     user_type = session.get("user_type", "student")
-    conn = get_db()
+    db = get_db()
 
     if user_type == "faculty":
-        study_materials = conn.execute(
-            """SELECT r.id, r.classroom_id, r.title, r.description, r.resource_type,
-                      r.file_path, r.file_name, r.file_size, r.file_mime, r.external_url,
-                      r.created_at, c.class_name, u.name AS uploader_name
-               FROM classroom_resources r
-               JOIN classrooms c ON c.id = r.classroom_id
-               JOIN users u ON u.id = r.uploader_id
-               WHERE c.faculty_id = ?
-               ORDER BY r.created_at DESC""",
-            (uid,),
-        ).fetchall()
-
-        attachments = conn.execute(
-            """SELECT ca.attachment_name, ca.attachment_path, ca.subject, ca.created_at, c.class_name
-               FROM classroom_assignments ca
-               JOIN classrooms c ON c.id = ca.classroom_id
-               WHERE ca.faculty_id = ? AND ca.attachment_path != ''
-               GROUP BY ca.attachment_path
-               ORDER BY ca.created_at DESC""",
-            (uid,),
-        ).fetchall()
+        classes = list(db.classrooms.find({"faculty_id": uid}, {"class_name": 1}))
     else:
-        study_materials = conn.execute(
-            """SELECT r.id, r.classroom_id, r.title, r.description, r.resource_type,
-                      r.file_path, r.file_name, r.file_size, r.file_mime, r.external_url,
-                      r.created_at, c.class_name, u.name AS uploader_name
-               FROM classroom_resources r
-               JOIN classrooms c ON c.id = r.classroom_id
-               JOIN classroom_members cm ON cm.classroom_id = c.id
-               JOIN users u ON u.id = r.uploader_id
-               WHERE cm.student_id = ?
-               ORDER BY r.created_at DESC""",
-            (uid,),
-        ).fetchall()
+        member_cids = [m["classroom_id"] for m in db.classroom_members.find({"student_id": uid}, {"classroom_id": 1})]
+        classes = list(db.classrooms.find({"_id": {"$in": member_cids}}, {"class_name": 1})) if member_cids else []
 
-        attachments = conn.execute(
-            """SELECT ca.attachment_name, ca.attachment_path, ca.subject, ca.created_at, c.class_name
-               FROM classroom_assignments ca
-               JOIN classrooms c ON c.id = ca.classroom_id
-               JOIN classroom_members cm ON cm.classroom_id = c.id
-               WHERE cm.student_id = ? AND ca.attachment_path != ''
-               GROUP BY ca.attachment_path
-               ORDER BY ca.created_at DESC""",
-            (uid,),
-        ).fetchall()
+    class_map = {c["_id"]: c.get("class_name", "") for c in classes}
+    c_ids = list(class_map.keys())
 
-    conn.close()
+    study_materials = []
+    attachments = []
+    if c_ids:
+        res_docs = list(db.classroom_resources.find({"classroom_id": {"$in": c_ids}}).sort("created_at", -1))
+        up_ids = list({r["uploader_id"] for r in res_docs if r.get("uploader_id")})
+        up_map = {u["_id"]: u.get("name", "") for u in db.users.find({"_id": {"$in": up_ids}}, {"name": 1})} if up_ids else {}
+        for r in res_docs:
+            doc = serialize_doc(r)
+            doc["class_name"] = class_map.get(r.get("classroom_id"), "")
+            doc["uploader_name"] = up_map.get(r.get("uploader_id"), "")
+            study_materials.append(doc)
+
+        assign_query = {"classroom_id": {"$in": c_ids}, "attachment_path": {"$nin": ["", None]}}
+        if user_type == "faculty":
+            assign_query["faculty_id"] = uid
+        seen_paths = set()
+        for ca in db.classroom_assignments.find(assign_query).sort("created_at", -1):
+            ap = ca.get("attachment_path", "")
+            if ap and ap not in seen_paths:
+                seen_paths.add(ap)
+                attachments.append({
+                    "attachment_name": ca.get("attachment_name", ""),
+                    "attachment_path": ap,
+                    "subject": ca.get("subject", ""),
+                    "created_at": ca.get("created_at", ""),
+                    "class_name": class_map.get(ca.get("classroom_id"), ""),
+                })
+
     return render_template("resources.html", attachments=attachments, study_materials=study_materials)
 
 
-def _build_live_analytics_payload(uid: int, user_type: str, conn) -> dict:
+def _build_live_analytics_payload(uid, user_type: str, db) -> dict:
     if user_type == "faculty":
-        metrics = get_faculty_activity_metrics(uid, conn)
-        analytics = get_faculty_weekly_analytics(uid, conn)
+        metrics = get_faculty_activity_metrics(uid, db)
+        analytics = get_faculty_weekly_analytics(uid, db)
         return {
             "role": "faculty",
             "faculty_streak": metrics["faculty_streak"],
@@ -199,14 +200,14 @@ def _build_live_analytics_payload(uid: int, user_type: str, conn) -> dict:
             "engagement_score": metrics["engagement_score"],
             "analytics": analytics,
         }
-    streak_state = evaluate_student_streak_state(uid, conn, commit=True)
+    streak_state = evaluate_student_streak_state(uid, db, commit=True)
     return {
         "role": "student",
         "streak": streak_state["display_streak"],
         "streak_state": streak_state,
-        "today_hours": get_student_today_hours(uid, conn),
-        "productivity": calculate_productivity_score(uid, conn),
-        "weekly_data": get_weekly_stats(uid, conn),
+        "today_hours": get_student_today_hours(uid, db),
+        "productivity": calculate_productivity_score(uid, db),
+        "weekly_data": get_weekly_stats(uid, db),
     }
 
 
@@ -216,12 +217,9 @@ def api_analytics_summary():
     """Return live streak, daily hours, score, and 7-day graph data for the current user."""
     uid = session["user_id"]
     user_type = session.get("user_type", "student")
-    conn = get_db()
-    try:
-        payload = _build_live_analytics_payload(uid, user_type, conn)
-        return jsonify({"ok": True, **payload})
-    finally:
-        conn.close()
+    db = get_db()
+    payload = _build_live_analytics_payload(uid, user_type, db)
+    return jsonify({"ok": True, **payload})
 
 
 @router.route("/api/activity/log", methods=["POST"])
@@ -253,48 +251,40 @@ def api_log_activity():
 
     uid = session["user_id"]
     user_type = session.get("user_type", "student")
-    conn = get_db()
-    try:
-        prev_streak_state = (
-            evaluate_student_streak_state(uid, conn, commit=False)
-            if user_type != "faculty"
-            else None
-        )
-        recorded = log_user_activity(
-            user_id=uid,
-            activity_type=activity_type,
-            conn=conn,
-            role=user_type,
-            category=category,
-            title=title,
-            duration_hours=duration_hours,
-            weight=weight,
-            activity_date=activity_date,
-        )
-        if recorded:
-            conn.commit()
-        payload = _build_live_analytics_payload(uid, user_type, conn)
-        if (
-            prev_streak_state
-            and isinstance(payload.get("streak_state"), dict)
-            and prev_streak_state.get("status") == "pending"
-            and payload["streak_state"].get("status") == "active"
-            and payload["streak_state"].get("display_streak", 0) > prev_streak_state.get("display_streak", 0)
-        ):
-            payload["streak_state"]["just_incremented"] = True
-        return jsonify({"ok": True, "recorded": recorded, **payload}), 201
-    finally:
-        conn.close()
+    db = get_db()
+    prev_streak_state = (
+        evaluate_student_streak_state(uid, db, commit=False)
+        if user_type != "faculty"
+        else None
+    )
+    recorded = log_user_activity(
+        user_id=uid,
+        activity_type=activity_type,
+        db=db,
+        role=user_type,
+        category=category,
+        title=title,
+        duration_hours=duration_hours,
+        weight=weight,
+        activity_date=activity_date,
+    )
+    payload = _build_live_analytics_payload(uid, user_type, db)
+    if (
+        prev_streak_state
+        and isinstance(payload.get("streak_state"), dict)
+        and prev_streak_state.get("status") == "pending"
+        and payload["streak_state"].get("status") == "active"
+        and payload["streak_state"].get("display_streak", 0) > prev_streak_state.get("display_streak", 0)
+    ):
+        payload["streak_state"]["just_incremented"] = True
+    return jsonify({"ok": True, "recorded": recorded, **payload}), 201
 
 
 @router.route("/api/streak/dismiss-broken", methods=["POST"])
 @login_required
 def api_dismiss_streak_broken():
-    """Acknowledge the one-time Streak Broken alert and clear streak_broken_alert in SQLite."""
+    """Acknowledge the one-time Streak Broken alert and clear streak_broken_alert."""
     uid = session["user_id"]
-    conn = get_db()
-    try:
-        ok = dismiss_streak_broken_alert(uid, conn)
-        return jsonify({"ok": ok, "streak_broken_alert": 0})
-    finally:
-        conn.close()
+    db = get_db()
+    ok = dismiss_streak_broken_alert(uid, db)
+    return jsonify({"ok": ok, "streak_broken_alert": 0})
