@@ -8,12 +8,22 @@
 (function (global) {
   "use strict";
 
-  const ICE_CONFIG = {
+  const DEFAULT_ICE_CONFIG = {
     iceServers: [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
+      { urls: "stun:stun3.l.google.com:19302" },
+      { urls: "stun:stun4.l.google.com:19302" },
     ],
   };
+
+  function getIceConfig() {
+    if (roomConfig && Array.isArray(roomConfig.iceServers) && roomConfig.iceServers.length) {
+      return { iceServers: roomConfig.iceServers };
+    }
+    return DEFAULT_ICE_CONFIG;
+  }
 
   let socket = null;
   let selfSid = null;
@@ -134,7 +144,16 @@
       return peers.get(peerInfo.sid);
     }
 
-    const pc = new global.RTCPeerConnection(ICE_CONFIG);
+    // Close any stale peer connection for the same user_id (e.g. after reconnect/refresh)
+    if (peerInfo.user_id !== undefined && peerInfo.user_id !== null) {
+      for (const [oldSid, oldEntry] of peers.entries()) {
+        if (String(oldEntry.user_id) === String(peerInfo.user_id) && oldSid !== peerInfo.sid) {
+          closePeer(oldSid);
+        }
+      }
+    }
+
+    const pc = new global.RTCPeerConnection(getIceConfig());
     const entry = {
       pc: pc,
       sid: peerInfo.sid,
@@ -153,13 +172,28 @@
       cameraOff: false,
     });
 
+    let hasAudioTrack = false;
+    let hasVideoTrack = false;
     if (localStream) {
       const audioTrack = localStream.getAudioTracks()[0];
-      if (audioTrack) pc.addTrack(audioTrack, localStream);
+      if (audioTrack) {
+        pc.addTrack(audioTrack, localStream);
+        hasAudioTrack = true;
+      }
     }
     const outgoingVideo = getActiveOutgoingVideoTrack();
     if (outgoingVideo) {
       pc.addTrack(outgoingVideo, screenStream && isScreenSharing ? screenStream : localStream);
+      hasVideoTrack = true;
+    }
+
+    if (isInitiator && typeof pc.addTransceiver === "function") {
+      if (!hasAudioTrack) {
+        try { pc.addTransceiver("audio", { direction: "recvonly" }); } catch (e) {}
+      }
+      if (!hasVideoTrack) {
+        try { pc.addTransceiver("video", { direction: "recvonly" }); } catch (e) {}
+      }
     }
 
     pc.onicecandidate = (event) => {
@@ -182,6 +216,19 @@
         stream: remoteStream,
         cameraOff: false,
       });
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed") {
+        updateStageStatus('<i class="fas fa-circle-check me-1"></i>WebRTC Media Connected', "success");
+      } else if (pc.iceConnectionState === "disconnected") {
+        updateStageStatus('<i class="fas fa-spinner fa-spin me-1"></i>Reconnecting peer...', "warning");
+        if (typeof pc.restartIce === "function") {
+          try { pc.restartIce(); } catch (e) {}
+        }
+      } else if (pc.iceConnectionState === "failed") {
+        updateStageStatus('<i class="fas fa-triangle-exclamation me-1"></i>Call blocked by NAT/Firewall (TURN server needed)', "danger");
+      }
     };
 
     pc.onconnectionstatechange = () => {
@@ -441,7 +488,18 @@
       return;
     }
 
-    socket = global.io({ transports: ["websocket", "polling"] });
+    socket = global.io({
+      transports: ["polling", "websocket"],
+      extraHeaders: { "ngrok-skip-browser-warning": "true" },
+    });
+
+    socket.on("connect_error", (err) => {
+      updateStageStatus(`<i class="fas fa-triangle-exclamation me-1"></i>Signaling error: ${escapeHtml(err && err.message ? err.message : "disconnected")}`, "danger");
+    });
+
+    socket.on("vclass-error", (data) => {
+      updateStageStatus(`<i class="fas fa-triangle-exclamation me-1"></i>${escapeHtml((data && data.message) || "V-Class error")}`, "danger");
+    });
 
     socket.on("connect", () => {
       selfSid = socket.id;

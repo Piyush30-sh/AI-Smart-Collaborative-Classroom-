@@ -266,7 +266,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script src="{{ url_for('static', filename='js/socket.io.min.js') }}"></script>
 {% if vclass.proctored %}
 <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.14/dist/face-api.js"></script>
 <script src="{{ url_for('static', filename='js/proctoring.js') }}"></script>
@@ -282,6 +282,7 @@
   "proctored": (true if vclass.proctored else false),
   "initialWarnings": (attendance.warning_count|default(0)|int),
   "maxWarnings": (max_warnings|default(5)|int),
+  "iceServers": ice_servers|default([]),
   "dashboardUrl": url_for('dashboard')
 } | tojson }}</script>
 <script>

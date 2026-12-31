@@ -556,12 +556,16 @@ def sanitize_quiz_questions(questions):
             "question": question,
             "options": options,
             "answer": answer,
+            "explanation": re.sub(r"\s+", " ", str(item.get("explanation") or "")).strip(),
+            "difficulty": (str(item.get("difficulty") or "Medium").strip().title()
+                           if str(item.get("difficulty") or "Medium").strip().title() in {"Easy", "Medium", "Hard"}
+                           else "Medium"),
         })
     return sanitized
 
 
-def build_quiz_questions(text: str, limit: int = 50):
-    """Build sanitized MCQ questions using Answer Key / OpenAI / NLP fallback."""
+def build_quiz_questions(text: str, limit: int = 10):
+    """Build sanitized MCQ questions using Answer Key / Groq / NLP fallback."""
     questions = build_smart_quiz(text, fallback_builder_fn=_build_quiz_questions_nlp_fallback, limit=limit)
     return sanitize_quiz_questions(questions)
 

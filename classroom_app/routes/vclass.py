@@ -1,5 +1,7 @@
 """V-Class (Virtual Classroom) routes, live Native WebRTC room, proctoring warnings, and Excel reports."""
 
+import json
+import os
 import re
 from datetime import datetime
 from flask import flash, jsonify, make_response, redirect, render_template, request, session, url_for
@@ -24,6 +26,18 @@ from classroom_app.services.vclass_service import (
 from classroom_app.sockets.vclass_sockets import emit_vclass_ended, emit_vclass_force_remove
 
 router = Router("vclass")
+
+
+def _get_vclass_ice_servers() -> list:
+    """Read optional VCLASS_ICE_SERVERS JSON array (e.g., STUN/TURN config) from env."""
+    raw = os.environ.get("VCLASS_ICE_SERVERS", "").strip()
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
 
 
 @router.route("/vclass")
@@ -177,6 +191,7 @@ def vclass_room(session_id):
             summary=summary,
             user_name=session.get("user_name", session_row["faculty_name"]),
             user_email="",
+            ice_servers=_get_vclass_ice_servers(),
         )
 
     # Student join checks
@@ -214,6 +229,7 @@ def vclass_room(session_id):
         max_warnings=MAX_VCLASS_WARNINGS,
         user_name=(user_row["name"] if user_row else session.get("user_name", "Student")),
         user_email=(user_row["email"] if user_row else ""),
+        ice_servers=_get_vclass_ice_servers(),
     )
 
 
