@@ -1,573 +1,1058 @@
-<!DOCTYPE html>
-<html lang="en" data-bs-theme="light">
+<!doctype html>
+<html lang="en">
 
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title> AI SmartClass — Smarter Classrooms. Better Learning. Powered by AI.</title>
-  <meta name="description"
-    content="SmartClass AI is an AI-powered smart classroom management platform connecting faculty and students in one centralized academic workspace.">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>SmartClass AI | The classroom for students and faculty</title>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Instrument+Sans:wght@400;600&display=swap"
+        rel="stylesheet">
+    <style>
+        :root {
+            --night: #070b16;
+            --wall: #121b30;
+            --lamp: #ffb454;
+            --screen: #8fd8ff;
+            --chalk: #eef2fa;
+            --mute: #9aa6bf
+        }
 
-  <!-- Fonts: Instrument Serif (display), Inter (body/UI), JetBrains Mono (labels & data) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
-    rel="stylesheet">
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0
+        }
 
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" />
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}" />
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.css" />
-  
+        html {
+            scroll-behavior: smooth
+        }
+
+        body {
+            background: var(--night);
+            color: var(--chalk);
+            font: 400 17px/1.6 'Instrument Sans', system-ui, sans-serif
+        }
+
+        h1,
+        h2,
+        h3 {
+            font-family: 'Bricolage Grotesque', system-ui, sans-serif;
+            line-height: 1
+        }
+
+        h2 {
+            font-size: clamp(2rem, 5vw, 3.6rem);
+            margin-bottom: .4em
+        }
+
+        nav {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            z-index: 20;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 18px 5vw;
+            background: linear-gradient(var(--night), transparent);
+            border-bottom: 1px solid transparent;
+            animation: navIn .65s cubic-bezier(.22, 1, .36, 1) both;
+            transition: padding .35s cubic-bezier(.22, 1, .36, 1), background-color .35s ease, border-color .35s ease, box-shadow .35s ease
+        }
+
+        nav.scrolled {
+            padding: 11px 5vw;
+            background: rgba(7, 11, 22, .92);
+            border-bottom-color: #8fd8ff24;
+            box-shadow: 0 12px 32px #00000066
+        }
+
+        .nav-bar {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: -1px;
+            height: 2px;
+            background: linear-gradient(90deg, var(--lamp), var(--screen));
+            transform-origin: left;
+            transform: scaleX(0);
+            will-change: transform;
+            pointer-events: none
+        }
+
+        nav .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            transition: transform .25s ease
+        }
+
+        nav .brand::before {
+            content: '';
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: var(--lamp);
+            box-shadow: 0 0 12px var(--lamp);
+            animation: pulseDot 2.8s ease-in-out infinite
+        }
+
+        nav .brand:hover {
+            transform: translateY(-1px)
+        }
+
+        nav .links a:not(.btn) {
+            position: relative;
+            color: var(--mute);
+            padding: 4px 0;
+            transition: color .25s ease
+        }
+
+        nav .links a:not(.btn)::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: -2px;
+            height: 2px;
+            border-radius: 2px;
+            background: linear-gradient(90deg, var(--lamp), var(--screen));
+            transform: scaleX(0);
+            transform-origin: left;
+            transition: transform .28s cubic-bezier(.22, 1, .36, 1)
+        }
+
+        nav .links a:not(.btn):hover,
+        nav .links a:not(.btn).active {
+            color: var(--chalk)
+        }
+
+        nav .links a:not(.btn):hover::after,
+        nav .links a:not(.btn).active::after {
+            transform: scaleX(1)
+        }
+
+        nav .btn {
+            transition: transform .25s cubic-bezier(.22, 1, .36, 1), background-color .25s ease, border-color .25s ease, color .25s ease, box-shadow .25s ease
+        }
+
+        nav .btn:hover {
+            transform: translateY(-2px);
+            background: var(--lamp);
+            border-color: var(--lamp);
+            color: #211300;
+            box-shadow: 0 0 22px #ffb45455
+        }
+
+        nav .btn:active {
+            transform: translateY(0) scale(.97)
+        }
+
+        @keyframes navIn {
+            from {
+                opacity: 0;
+                transform: translate3d(0, -14px, 0)
+            }
+
+            to {
+                opacity: 1;
+                transform: translate3d(0, 0, 0)
+            }
+        }
+
+        @keyframes pulseDot {
+
+            0%,
+            100% {
+                transform: scale(1);
+                opacity: 1
+            }
+
+            50% {
+                transform: scale(1.3);
+                opacity: .65
+            }
+        }
+
+        a {
+            color: inherit;
+            text-decoration: none
+        }
+
+        .btn {
+            display: inline-block;
+            padding: 11px 22px;
+            border-radius: 40px;
+            border: 1px solid #ffffff40;
+            font-weight: 600
+        }
+
+        .btn.main {
+            background: var(--lamp);
+            border-color: var(--lamp);
+            color: #211300
+        }
+
+        a:focus-visible,
+        button:focus-visible {
+            outline: 3px solid var(--screen);
+            outline-offset: 3px
+        }
+
+        .track {
+            height: 320vh
+        }
+
+        .stage {
+            position: sticky;
+            top: 0;
+            height: 100vh;
+            height: 100svh;
+            overflow: hidden;
+            contain: layout style paint;
+            background: radial-gradient(ellipse 55% 60% at 50% 38%, #223660, var(--night) 75%)
+        }
+
+        .layer {
+            position: absolute;
+            inset: 0;
+            transform-origin: 50% 46%;
+            will-change: transform, opacity;
+            contain: layout style;
+            pointer-events: none
+        }
+
+        .layer svg {
+            width: 100%;
+            height: 100%;
+            display: block
+        }
+
+        .title {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding-bottom: 8vh
+        }
+
+        .title h1 {
+            font-size: clamp(3.4rem, 13vw, 12rem);
+            font-weight: 800;
+            text-align: center;
+            letter-spacing: -.04em;
+            background: linear-gradient(#fff 35%, #5b78ad);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent
+        }
+
+        .glow {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 680px;
+            height: 680px;
+            margin: -340px 0 0 -340px;
+            pointer-events: none;
+            background: radial-gradient(circle, #ffb4542e, transparent 70%);
+            mix-blend-mode: screen;
+            transform: translate3d(70vw, 60vh, 0);
+            will-change: transform
+        }
+
+        .shade {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            background: radial-gradient(ellipse 72% 72% at 50% 50%, transparent 48%, #000 100%)
+        }
+
+        .intro {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 6vh;
+            text-align: center;
+            padding: 0 20px;
+            z-index: 5;
+            text-shadow: 0 2px 12px #000
+        }
+
+        .intro p {
+            max-width: 46ch;
+            margin: 0 auto 18px
+        }
+
+        .intro .btn {
+            margin: 4px
+        }
+
+        .explode {
+            height: 360vh
+        }
+
+        .quiz {
+            height: 280vh
+        }
+
+        .pin {
+            position: sticky;
+            top: 0;
+            height: 100vh;
+            height: 100svh;
+            display: grid;
+            grid-template-columns: 1fr 1.3fr;
+            align-items: center;
+            padding: 70px 6vw;
+            overflow: hidden;
+            contain: layout style paint
+        }
+
+        .list {
+            list-style: none
+        }
+
+        .list li {
+            padding: 10px 0 10px 18px;
+            border-left: 2px solid #ffffff1c;
+            color: var(--mute);
+            transition: border-color .3s, color .3s
+        }
+
+        .list li b {
+            display: block;
+            font-size: 1.15rem
+        }
+
+        .list li.on {
+            border-color: var(--lamp);
+            color: var(--chalk)
+        }
+
+        .rig {
+            height: 70vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            perspective: 1600px
+        }
+
+        .stack {
+            position: relative;
+            width: min(380px, 58vw);
+            aspect-ratio: 4/3;
+            transform-style: preserve-3d;
+            transform: rotateX(58deg) rotateZ(-42deg)
+        }
+
+        .plate {
+            position: absolute;
+            inset: 0;
+            border-radius: 14px;
+            border: 1px solid #8fd8ff66;
+            background: #15223dee;
+            padding: 18px;
+            display: grid;
+            gap: 10px;
+            align-content: center;
+            will-change: transform;
+            transition: border-color .3s, box-shadow .3s
+        }
+
+        .plate.on {
+            border-color: var(--lamp);
+            box-shadow: 0 0 50px #ffb45466
+        }
+
+        .plate i {
+            display: block;
+            height: 12px;
+            border-radius: 6px;
+            background: #8fd8ff55
+        }
+
+        .plate strong {
+            font: 800 1.5rem 'Bricolage Grotesque', sans-serif
+        }
+
+        .tiles {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px
+        }
+
+        .tiles i {
+            height: 42px
+        }
+
+        .roles {
+            padding: 14vh 6vw;
+            max-width: 1100px;
+            margin: auto
+        }
+
+        .switch {
+            display: inline-flex;
+            border: 1px solid #ffffff30;
+            border-radius: 40px;
+            padding: 4px;
+            margin: 10px 0 34px
+        }
+
+        .switch button {
+            font: 600 1rem 'Instrument Sans', sans-serif;
+            color: var(--chalk);
+            background: none;
+            border: 0;
+            border-radius: 40px;
+            padding: 10px 26px;
+            cursor: pointer
+        }
+
+        .switch button[aria-pressed=true] {
+            background: var(--lamp);
+            color: #211300
+        }
+
+        .cols {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 34px
+        }
+
+        .cols div {
+            border-top: 1px solid #8fd8ff55;
+            padding-top: 18px
+        }
+
+        .cols h3 {
+            margin-bottom: 10px;
+            font-size: 1.4rem
+        }
+
+        .cols p,
+        .sub {
+            color: var(--mute)
+        }
+
+        footer {
+            text-align: center;
+            padding: 16vh 20px 8vh;
+            background: radial-gradient(ellipse 60% 70% at 50% 100%, #ffb45430, transparent)
+        }
+
+        footer p {
+            margin-bottom: 24px
+        }
+
+        @media(max-width:760px) {
+            .pin {
+                grid-template-columns: 1fr;
+                grid-template-rows: 1fr auto;
+                padding: 70px 20px 16px
+            }
+
+            .rig {
+                order: -1;
+                height: 42vh
+            }
+
+            .list li {
+                padding: 3px 0 3px 12px
+            }
+
+            .list li span {
+                display: none
+            }
+
+            .pin h2 {
+                font-size: 1.7rem
+            }
+        }
+
+        @media(prefers-reduced-motion:reduce) {
+            html {
+                scroll-behavior: auto
+            }
+
+            .track {
+                height: 100vh
+            }
+
+            nav,
+            nav .brand::before {
+                animation: none
+            }
+
+            nav,
+            nav .brand,
+            nav .links a:not(.btn),
+            nav .links a:not(.btn)::after,
+            nav .btn {
+                transition: none
+            }
+        }
+
+        nav .links {
+            display: flex;
+            gap: 22px;
+            align-items: center
+        }
+
+        section[id] {
+            scroll-margin-top: 70px
+        }
+
+        .film {
+            height: 300vh
+        }
+
+        .film .view {
+            position: sticky;
+            top: 0;
+            height: 100vh;
+            height: 100svh;
+            overflow: hidden;
+            contain: layout style paint;
+            display: flex;
+            flex-direction: column;
+            justify-content: center
+        }
+
+        .film h2 {
+            padding: 0 6vw
+        }
+
+        .reel {
+            display: flex;
+            gap: 28px;
+            padding: 20px 6vw;
+            width: max-content;
+            will-change: transform
+        }
+
+        .shot {
+            position: relative;
+            overflow: hidden;
+            width: min(460px, 80vw);
+            height: 46vh;
+            min-height: 260px;
+            border-radius: 18px;
+            border: 1px solid #ffffff1f;
+            padding: 28px;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            background: radial-gradient(circle at 75% 15%, var(--c), transparent 55%), var(--wall)
+        }
+
+        #day .shot,
+        #faq .shot {
+            width: min(580px, 82vw, 76vh);
+            height: auto;
+            min-height: 0;
+            aspect-ratio: 16 / 10;
+            padding: 0;
+            box-shadow: 0 24px 48px #0006
+        }
+
+        #faq .shot {
+            aspect-ratio: 16 / 11
+        }
+
+        .shot h3 {
+            font-size: 2rem;
+            margin-bottom: 8px
+        }
+
+        .shot img {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center;
+            display: block;
+            border: 0
+        }
+
+        .shot>:not(img) {
+            position: relative;
+            z-index: 1
+        }
+
+        .deck {
+            position: relative;
+            height: 420px;
+            perspective: 1400px
+        }
+
+        .qcard {
+            position: absolute;
+            inset: 0;
+            margin: auto;
+            max-width: 460px;
+            height: max-content;
+            padding: 26px;
+            border-radius: 18px;
+            border: 1px solid #8fd8ff66;
+            background: #15223d;
+            box-shadow: 0 30px 60px #0008;
+            will-change: transform, opacity;
+            transition: transform .6s, opacity .6s
+        }
+
+        .qcard h3 {
+            font-size: 1.45rem;
+            line-height: 1.2;
+            margin-bottom: 8px
+        }
+
+        .qcard p {
+            margin-top: 12px;
+            min-height: 1.6em
+        }
+
+        .film .shot h3 {
+            line-height: 1.1
+        }
+
+        .opt {
+            display: block;
+            width: 100%;
+            text-align: left;
+            margin-top: 10px;
+            padding: 13px 18px;
+            font: inherit;
+            color: var(--chalk);
+            background: var(--wall);
+            border: 1px solid #ffffff22;
+            border-radius: 10px;
+            cursor: pointer
+        }
+
+        .opt.yes {
+            border-color: #6fe3a1
+        }
+
+        .opt.no {
+            border-color: #ff7b7b
+        }
+
+        @media(max-width:760px) {
+            .quiz .rig {
+                order: 0
+            }
+
+            .quiz .pin {
+                grid-template-rows: auto 1fr
+            }
+
+            .quiz .list {
+                display: none
+            }
+
+            .deck {
+                height: 100%
+            }
+        }
+
+        @media(max-width:600px) {
+            nav .links a:not(.btn) {
+                display: none
+            }
+        }
+
+        @media(prefers-reduced-motion:reduce) {
+            .film {
+                height: auto
+            }
+
+            .film .view {
+                position: static;
+                height: auto;
+                padding: 10vh 0
+            }
+
+            .reel {
+                width: auto;
+                flex-wrap: wrap
+            }
+        }
+
+        .flip .pin {
+            grid-template-columns: 1.3fr 1fr
+        }
+
+        .plate {
+            background: #15223d
+        }
+
+        @media(max-width:760px) {
+            .flip .pin {
+                grid-template-columns: 1fr
+            }
+
+            .flip .rig {
+                order: -1
+            }
+        }
+    </style>
 </head>
 
 <body>
-  <!--   landing body 8-8-26-->
+    <nav><a class="brand" href="#top"><b>SmartClass AI</b></a>
+        <div class="links"><a href="#inside">Features</a><a href="#day">A class day</a><a
+                href="#assess">Assessments</a><a href="#try">Try a quiz</a><a href="#faq">Questions</a><a class="btn"
+                href="/login">Sign in</a></div>
+        <span class="nav-bar" aria-hidden="true"></span>
+    </nav>
 
-
-
-
-  <!-- ============ NAVBAR ============ -->
-  <header class="navbar" id="navbar">
-    <div class="container navbar__inner">
-      <a href="#home" class="navbar__logo">
-        <span class="navbar__logo-mark">AC</span>
-        <span class="navbar__logo-text">AI <em>SmartClass</em></span>
-      </a>
-
-      <nav class="navbar__links" id="navLinks">
-        <a href="#home">Home</a>
-        <a href="#features">Features</a>
-        <a href="#ai-assistant">AI Assistant</a>
-        <a href="#how-it-works">How It Works</a>
-        <a href="#about">About</a>
-        <a href="#contact">Contact</a>
-      </nav>
-
-      <div class="navbar__actions">
-        <a href="{{ url_for('login') }}" class="btn btn-sm btn-light rounded-pill px-3 fw-semibold">Login</a>
-        <a href="{{ url_for('signup') }}" class="btn btn--primary">Get Started</a>
-      </div>
-
-      <button class="navbar__burger" id="navBurger" aria-label="Toggle navigation menu" aria-expanded="false"
-        aria-controls="navLinks">
-        <span></span><span></span><span></span>
-      </button>
-    </div>
-  </header>
-
-
-
-
-  <!-- Mobile nav panel -->
-  <div class="mobile-nav" id="mobileNav">
-    <a href="#home">Home</a>
-    <a href="#features">Features</a>
-    <a href="#how-it-works">How It Works</a>
-    <a href="#ai-assistant">AI Assistant</a>
-    <a href="#about">About</a>
-    <a href="#contact">Contact</a>
-    <div class="mobile-nav__actions">
-      <a href="/html/login.html" class="btn btn--ghost">Log In</a>
-      <a href="/html/signup.html" class="btn btn--primary">Get Started</a>
-    </div>
-  </div>
-
-  <main>
-    <!-- ============ HERO ============ -->
-    <section class="hero" id="home">
-      <div class="hero__ruled" aria-hidden="true"></div>
-      <div class="container hero__grid">
-        <div class="hero__copy">
-          <p class="eyebrow">Smarter Classrooms. Better Learning. Powered by AI.</p>
-          <h1 class="hero__heading">
-            Smarter Classrooms. Better Learning. Powered by AI.
-          </h1>
-          <p class="hero__sub">
-            An all-in-one intelligent classroom management platform that connects faculty and
-            students, simplifies academic management, and provides personalized AI-powered
-            learning assistance.
-          </p>
-          <div class="hero__cta">
-            <a href="{{ url_for('signup') }}" class="btn btn--primary btn--lg">Get Started</a>
-            <a href="#features" class="btn btn--outline btn--lg">Explore Features</a>
-          </div>
-        </div>
-
-        <div class="hero__visual" aria-hidden="true">
-          <div class="mock-window">
-            <div class="mock-window__bar">
-              <span></span><span></span><span></span>
-              <p>smartclass.dashboard</p>
-            </div>
-            <div class="mock-window__body">
-              <div class="mock-card mock-card--wide">
-                <p class="mock-card__label">Student Dashboard</p>
-                <div class="mock-progress">
-                  <div class="mock-progress__fill" style="width:72%"></div>
+    <main id="top">
+        <section class="track" id="track" aria-label="Welcome">
+            <div class="stage" id="stage">
+                <div class="layer" data-d="2.6">
+                    <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                        <g fill="#8fd8ff" opacity=".13">
+                            <path
+                                d="M90 130h190v330H90zM310 150h150v290H310zM1140 150h150v290h-150zM1320 130h190v330h-190z" />
+                        </g>
+                        <path d="M0 640H1600M800 640L100 900M800 640L500 900M800 640l300 260M800 640l700 260"
+                            stroke="#8fd8ff" stroke-opacity=".12" fill="none" />
+                    </svg>
                 </div>
-                <p class="mock-card__meta">Progress overview <span class="tag tag--sample">sample</span></p>
-              </div>
-
-              <div class="mock-row">
-                <div class="mock-card mock-card--chat">
-                  <p class="mock-card__label">AI Assistant</p>
-                  <p class="mock-chat mock-chat--in">Ask a question to see academic guidance here.</p>
-                  <p class="mock-chat mock-chat--out">AI responses will appear here after Groq integration is connected.
-                  </p>
+                <div class="layer title" data-d="1.8">
+                    <h1>SmartClass<br>AI</h1>
                 </div>
-                <div class="mock-card mock-card--stack">
-                  <p class="mock-card__label">Upcoming Quiz</p>
-                  <p class="mock-card__title">Quiz details will appear here</p>
-                  <p class="mock-card__meta">Timed assessment <span class="tag tag--sample">sample</span></p>
+                <div class="layer" data-d="1.15">
+                    <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+                        <g fill="#0b1122" stroke="#8fd8ff" stroke-opacity=".35" stroke-width="3">
+                            <g id="s">
+                                <circle cx="330" cy="610" r="48" />
+                                <path d="M235 780q5-120 95-120t95 120z" />
+                                <path d="M200 760h260v26H200z" />
+                            </g>
+                            <use href="#s" x="270" y="45" />
+                            <use href="#s" x="670" y="45" />
+                            <use href="#s" x="940" />
+                        </g>
+                    </svg>
                 </div>
-              </div>
-
-              <div class="mock-card">
-                <p class="mock-card__label">Assignments &amp; Quizzes</p>
-                <div class="mock-list">
-                  <div class="mock-list__row"><span>Assignment title</span><span class="tag tag--due">Due date</span>
-                  </div>
-                  <div class="mock-list__row"><span>Quiz title</span><span class="tag tag--sample">sample</span></div>
-                  <div class="mock-list__row"><span>Group report</span><span class="tag tag--ok">Submitted</span></div>
+                <div class="layer" data-d=".75">
+                    <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+                        <path d="M0 830h1600v70H0z" fill="#03050b" />
+                        <path d="M1260 840l50-190-110-90" stroke="#03050b" stroke-width="22" fill="none" />
+                        <path d="M1150 520l100 35-50 70-85-45z" fill="#03050b" />
+                        <ellipse cx="1150" cy="605" rx="50" ry="20" transform="rotate(32 1150 605)" fill="#ffb454" />
+                        <path d="M250 835l40-150h270l-30 150z" fill="#050812" stroke="#8fd8ff" stroke-opacity=".5"
+                            stroke-width="4" />
+                    </svg>
                 </div>
-              </div>
+                <div class="glow"></div>
+                <div class="shade"></div>
+                <div class="intro" id="intro">
+                    <p>Live classes, quizzes, coding tests and attendance, in one room for students and faculty.</p>
+                    <a class="btn main" href="#roles">Find your side</a><a class="btn" href="#inside">Look inside</a>
+                </div>
             </div>
-          </div>
-        </div>
-      </div>
-    </section>
+        </section>
 
-    <!-- ============ PROBLEM SECTION ============ -->
-    <section class="section section--paper" id="problem">
-      <div class="container">
-        <p class="eyebrow eyebrow--center">the problem</p>
-        <h2 class="section__heading section__heading--center">Traditional Classroom Management Has a Problem</h2>
-
-      <div class="grid grid--5">
-  <article class="problem-card">
-    <span class="problem-card__icon" aria-hidden="true">
-      <i class="fa-solid fa-folder-tree" style="color: #f59e0b;"></i>
-    </span>
-    <h3>Scattered Resources</h3>
-    <p>Notes, assignments, quizzes and resources are distributed across different platforms.</p>
-  </article>
-
-  <article class="problem-card">
-    <span class="problem-card__icon" aria-hidden="true">
-      <i class="fa-solid fa-comments-dollar" style="color: #ef4444;"></i>
-    </span>
-    <h3>Communication Gaps</h3>
-    <p>Faculty and students struggle to maintain organized academic communication.</p>
-  </article>
-
-  <article class="problem-card">
-    <span class="problem-card__icon" aria-hidden="true">
-      <i class="fa-solid fa-clipboard-list" style="color: #8b5cf6;"></i>
-    </span>
-    <h3>Manual Management</h3>
-    <p>Faculty spend significant time managing students, groups, assignments and quizzes manually.</p>
-  </article>
-
-  <article class="problem-card">
-    <span class="problem-card__icon" aria-hidden="true">
-      <i class="fa-solid fa-bullseye" style="color: #ec4899;"></i>
-    </span>
-    <h3>Limited Personalization</h3>
-    <p>Students do not always receive personalized academic guidance.</p>
-  </article>
-
-  <article class="problem-card">
-    <span class="problem-card__icon" aria-hidden="true">
-      <i class="fa-solid fa-chart-simple" style="color: #06b6d4;"></i>
-    </span>
-    <h3>Difficult Progress Tracking</h3>
-    <p>Tracking academic performance across multiple activities can be difficult.</p>
-  </article>
-</div>
-
-        <p class="section__closer">We bring everything together in one intelligent platform.</p>
-      </div>
-    </section>
-
-    <!-- ============ SOLUTION SECTION ============ -->
-    <section class="section section--navy" id="solution">
-      <div class="container solution__grid">
-        <div>
-          <p class="eyebrow eyebrow--light">the solution</p>
-          <h2 class="section__heading section__heading--light">One Platform. One Classroom. <span
-              class="mark mark--light">Smarter Learning.</span></h2>
-          <p class="solution__text">
-            SmartClass AI integrates classroom management, collaboration, productivity, analytics
-            and AI assistance into a single connected workspace — so faculty spend less time on
-            logistics, and students spend more time learning.
-          </p>
-        </div>
-
-        <div class="flow-diagram" aria-label="Faculty connects through SmartClass AI to Students">
-          <div class="flow-diagram__node">Faculty</div>
-          <div class="flow-diagram__arrow" aria-hidden="true"></div>
-          <div class="flow-diagram__node flow-diagram__node--brand">SmartClass AI</div>
-          <div class="flow-diagram__arrow" aria-hidden="true"></div>
-          <div class="flow-diagram__node">Students</div>
-
-          <div class="flow-diagram__tags">
-            <span>Learning</span><span>Collaboration</span><span>Management</span><span>AI</span><span>Analytics</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============ FEATURES SECTION ============ -->
-    <section class="section" id="features">
-      <div class="container">
-        <p class="eyebrow eyebrow--center">the platform</p>
-        <h2 class="section__heading section__heading--center">Everything You Need for a Smarter Classroom</h2>
-<div class="grid grid--4 feature-grid">
-  <!-- 16 feature cards -->
-  <article class="feature-card feature-card--ai">
-    <span class="feature-card__icon"><i class="fa-solid fa-brain" style="color: #a855f7;"></i></span>
-    <h3>AI Quiz Generator</h3>
-    <p>Generate practice quizzes by subject, topic, and difficulty.</p>
-  </article>
-
-  <article class="feature-card feature-card--ai">
-    <span class="feature-card__icon"><i class="fa-solid fa-calendar-days" style="color: #ec4899;"></i></span>
-    <h3>AI Study Planner</h3>
-    <p>Build a personalized study schedule around your exams and free time.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-pen-to-square" style="color: #f59e0b;"></i></span>
-    <h3>Assignments</h3>
-    <p>Create, assign, and track assignments for classes, groups, or individuals.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-circle-question" style="color: #eab308;"></i></span>
-    <h3>Quizzes</h3>
-    <p>Build timed MCQ quizzes and instantly view student scores.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-chalkboard-user" style="color: #06b6d4;"></i></span>
-    <h3>Smart Classroom Management</h3>
-    <p>Create classrooms and manage everything from one place with a unique join code.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-users" style="color: #3b82f6;"></i></span>
-    <h3>Student Groups</h3>
-    <p>Organize students into project groups in a few clicks.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-book-open" style="color: #10b981;"></i></span>
-    <h3>Notes &amp; Resources</h3>
-    <p>Share PDFs, documents, and reference materials with your class.</p>
-  </article>
-
-  <article class="feature-card feature-card--ai">
-    <span class="feature-card__icon"><i class="fa-solid fa-robot" style="color: #8b5cf6;"></i></span>
-    <h3>AI Chatbot</h3>
-    <p>Get instant academic help, explanations, and coding assistance.</p>
-  </article>
-
-  <article class="feature-card feature-card--ai">
-    <span class="feature-card__icon"><i class="fa-solid fa-file-lines" style="color: #6366f1;"></i></span>
-    <h3>AI Note Summarizer</h3>
-    <p>Turn long notes into concise, revision-ready summaries.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-chart-line" style="color: #14b8a6;"></i></span>
-    <h3>Progress Analytics</h3>
-    <p>Visualize quiz scores, submissions, and academic trends over time.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-clock" style="color: #0284c7;"></i></span>
-    <h3>Timetable Generator</h3>
-    <p>Generate a personal weekly timetable around your college schedule.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-comments" style="color: #84cc16;"></i></span>
-    <h3>Group Discussions</h3>
-    <p>A private space for each group to coordinate project work.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-briefcase" style="color: #d97706;"></i></span>
-    <h3>Personal Workspace</h3>
-    <p>Manage personal notes, to-dos, and study plans in one place.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-stopwatch-20" style="color: #ef4444;"></i></span>
-    <h3>Focus Timer</h3>
-    <p>Stay on task with focus sessions, breaks, and session tracking.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-envelope" style="color: #0ea5e9;"></i></span>
-    <h3>Faculty Communication</h3>
-    <p>Reach faculty directly with academic questions and project queries.</p>
-  </article>
-
-  <article class="feature-card">
-    <span class="feature-card__icon"><i class="fa-solid fa-bell" style="color: #f97316;"></i></span>
-    <h3>Notifications</h3>
-    <p>Never miss a deadline, quiz, or faculty announcement.</p>
-  </article>
-</div>
-      </div>
-    </section>
-
-    <!-- ============ AI ASSISTANT SECTION ============ -->
-    <section class="section section--ai" id="ai-assistant">
-      <div class="container ai__grid">
-        <div class="ai__copy">
-          <p class="eyebrow eyebrow--light">ai academic assistant</p>
-          <h2 class="section__heading section__heading--light">Meet Your AI Academic Assistant</h2>
-          <p class="ai__text">Your personal AI-powered learning companion is available whenever you need help.</p>
-
-          <ul class="ai__list">
-            <li>Ask Questions</li>
-            <li>Summarize Notes</li>
-            <li>Generate Quizzes</li>
-            <li>Explain Concepts</li>
-            <li>Get Study Suggestions</li>
-            <li>Coding Assistance</li>
-          </ul>
-
-          <a href="#ai-assistant" class="btn btn--accent btn--lg" data-demo>Try AI Assistant</a>
-          <p class="ai__note">AI features are planned to connect through the Groq API in the next phase. This landing
-            page is a frontend preview only.</p>
-        </div>
-
-        <div class="ai__preview" aria-hidden="true">
-          <div class="mock-window mock-window--dark">
-            <div class="mock-window__bar">
-              <span></span><span></span><span></span>
-              <p>ai.assistant</p>
+        <section class="explode" id="inside">
+            <div class="pin">
+                <div>
+                    <h2>Inside one class</h2>
+                    <ul class="list">
+                        <li><b>Virtual class</b><span>Meet face to face, live in the browser.</span></li>
+                        <li><b>AI quizzes</b><span>Turn a PDF, DOCX or PPTX into a quiz.</span></li>
+                        <li><b>Coding tests</b><span>Write and submit code where you learn.</span></li>
+                        <li><b>Proctoring</b><span>Browser-based face checks during tests.</span></li>
+                        <li><b>Attendance</b><span>Download class reports in Excel.</span></li>
+                    </ul>
+                </div>
+                <div class="rig" aria-hidden="true">
+                    <div class="stack">
+                        <div class="plate"><strong>Attendance</strong><i></i><i style="width:80%"></i><i
+                                style="width:90%"></i></div>
+                        <div class="plate"><strong>Proctoring</strong>
+                            <div class="tiles"><i></i><i></i><i></i></div>
+                        </div>
+                        <div class="plate"><strong>Coding test</strong><i style="width:55%"></i><i
+                                style="width:75%;margin-left:20px"></i><i style="width:40%"></i></div>
+                        <div class="plate"><strong>AI quiz</strong><i></i><i style="width:60%"></i><i
+                                style="width:60%"></i></div>
+                        <div class="plate"><strong>Virtual class</strong>
+                            <div class="tiles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                        </div>
+                    </div>
+                </div>
             </div>
-            <div class="mock-window__body">
-              <p class="mock-chat mock-chat--in">Explain a concept in simple language.</p>
-              <p class="mock-chat mock-chat--out">AI responses will appear here once the Groq API is connected.</p>
-              <p class="tag tag--sample">preview conversation</p>
+        </section>
+
+        <section class="film" id="day">
+            <div class="view">
+                <h2>A class, start to finish</h2>
+                <div class="reel" id="reel">
+                    <div class="shot" style="--c:#ffb45455">
+                        <img src="{{ url_for('static', filename='images/step-1-prepare.png') }}"
+                            alt="1. Prepare: Faculty turns teaching files into a quiz" decoding="async">
+                    </div>
+                    <div class="shot" style="--c:#8fd8ff55">
+                        <img src="{{ url_for('static', filename='images/step-2-join.png') }}"
+                            alt="2. Join: Students enter the virtual class from their browser" decoding="async">
+                    </div>
+                    <div class="shot" style="--c:#b18cff55">
+                        <img src="{{ url_for('static', filename='images/step-3-practise.png') }}"
+                            alt="3. Practise: The class takes quizzes and coding tests" decoding="async">
+                    </div>
+                    <div class="shot" style="--c:#6fe3a155">
+                        <img src="{{ url_for('static', filename='images/step-4-wrapup.png') }}"
+                            alt="4. Wrap up: Faculty downloads the attendance report in Excel" decoding="async">
+                    </div>
+                </div>
             </div>
-          </div>
-        </div>
-      </div>
-    </section>
+        </section>
 
-    <!-- ============ FACULTY vs STUDENT SECTION ============ -->
-    <section class="section section--paper" id="about">
-      <div class="container">
-        <p class="eyebrow eyebrow--center">built for both sides of the classroom</p>
-        <h2 class="section__heading section__heading--center">Faculty vs Student</h2>
+        <section class="roles" id="roles">
+            <h2>Which side of the desk?</h2>
+            <div class="switch" role="group" aria-label="Choose your role">
+                <button aria-pressed="true" data-r="0">Student</button><button aria-pressed="false"
+                    data-r="1">Faculty</button>
+            </div>
+            <div class="cols" id="cols" aria-live="polite"></div>
+        </section>
+        <section class="explode flip" id="assess">
+            <div class="pin">
+                <div class="rig" aria-hidden="true">
+                    <div class="stack">
+                        <div class="plate"><strong>Records</strong>
+                            <div class="tiles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                        </div>
+                        <div class="plate"><strong>Grading</strong>
+                            <div class="tiles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                        </div>
+                        <div class="plate"><strong>Face checks</strong>
+                            <div class="tiles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                        </div>
+                        <div class="plate"><strong>Code studio</strong>
+                            <div class="tiles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                        </div>
+                        <div class="plate"><strong>Multi-format</strong>
+                            <div class="tiles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+                        </div>
+                    </div>
+                </div>
+                <div>
+                    <h2>Built for real assessments</h2>
+                    <ul class="list">
+                        <li><b>Multi-format tests</b><span>Combine MCQs, written Q&amp;A and coding in one paper.</span>
+                        </li>
+                        <li><b>Code studio</b><span>Auto-indenting editor right inside the test window.</span></li>
+                        <li><b>Live face checks</b><span>Gentle pause and resume warnings keep tests fair.</span></li>
+                        <li><b>Instant grading</b><span>Structured scores ready the moment students submit.</span></li>
+                        <li><b>Clean records</b><span>Export attendance, warnings and results in one click.</span></li>
+                    </ul>
+                </div>
+            </div>
+        </section>
 
-        <div class="ledger">
-          <article class="ledger__side">
-            <h3 class="ledger__title">Faculty</h3>
-            <ul class="ledger__list">
-              <li>Create classrooms</li>
-              <li>Manage students</li>
-              <li>Create groups</li>
-              <li>Assign projects</li>
-              <li>Create quizzes</li>
-              <li>Upload notes</li>
-              <li>Track submissions</li>
-              <li>Monitor performance</li>
-              <li>Communicate with students</li>
-            </ul>
-          </article>
+        <section class="explode quiz" id="try">
+            <div class="pin">
+                <div>
+                    <h2>Try a quiz</h2>
+                    <ul class="list">
+                        <li><b>Web design</b><span>Sample question on CSS.</span></li>
+                        <li><b>Python</b><span>Sample question on functions.</span></li>
+                        <li><b>Databases</b><span>Sample question on SQL.</span></li>
+                    </ul>
+                </div>
+                <div class="deck">
+                    <div class="qcard">
+                        <h3>Which part of a web page does CSS control?</h3><button class="opt">The
+                            database</button><button class="opt" data-ok>How the page looks</button><button
+                            class="opt">The server</button>
+                        <p role="status"></p>
+                    </div>
+                    <div class="qcard">
+                        <h3>Which keyword defines a function in Python?</h3><button class="opt"
+                            data-ok>def</button><button class="opt">func</button><button class="opt">define</button>
+                        <p role="status"></p>
+                    </div>
+                    <div class="qcard">
+                        <h3>Which SQL command reads data from a table?</h3><button class="opt">INSERT</button><button
+                            class="opt">DELETE</button><button class="opt" data-ok>SELECT</button>
+                        <p role="status"></p>
+                    </div>
+                </div>
+            </div>
+        </section>
 
-          <div class="ledger__divider" aria-hidden="true"></div>
+        <section class="film" id="faq">
+            <div class="view">
+                <h2>Questions</h2>
+                <div class="reel">
+                    <div class="shot" style="--c:#ffb45455">
+                        <img src="{{ url_for('static', filename='images/faq-1-install.png') }}"
+                            alt="Do I need to install anything? SmartClass AI runs in your web browser."
+                            decoding="async">
+                    </div>
+                    <div class="shot" style="--c:#8fd8ff55">
+                        <img src="{{ url_for('static', filename='images/faq-2-camera.png') }}"
+                            alt="Why does a test ask for my camera? Proctored tests use face checks in the browser."
+                            decoding="async">
+                    </div>
+                    <div class="shot" style="--c:#b18cff55">
+                        <img src="{{ url_for('static', filename='images/faq-3-files.png') }}"
+                            alt="Which files can become a quiz? PDF, DOCX and PPTX files." decoding="async">
+                    </div>
+                    <div class="shot" style="--c:#6fe3a155">
+                        <img src="{{ url_for('static', filename='images/faq-4-privacy.png') }}"
+                            alt="Can I leave a class or clean up my data? Students can manage this from their settings."
+                            decoding="async">
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
 
-          <article class="ledger__side ledger__side--student">
-            <h3 class="ledger__title">Student</h3>
-            <ul class="ledger__list">
-              <li>Join classrooms</li>
-              <li>Access notes</li>
-              <li>Submit assignments</li>
-              <li>Attempt quizzes</li>
-              <li>Join project groups</li>
-              <li>Chat with faculty</li>
-              <li>Use AI assistant</li>
-              <li>Track progress</li>
-              <li>Create study plans</li>
-            </ul>
-          </article>
-        </div>
-      </div>
-    </section>
+    <footer>
+        <h2>Class is ready when you are</h2>
+        <p class="sub">Sign in to open your dashboard.</p>
+        <a class="btn main" href="/login">Sign in</a>
+    </footer>
 
-    <!-- ============ HOW IT WORKS ============ -->
-    <section class="section" id="how-it-works">
-      <div class="container">
-        <p class="eyebrow eyebrow--center">how it works</p>
-        <h2 class="section__heading section__heading--center">How It Works</h2>
+    <script>
+        const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+        const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const track = $('#track'), stage = $('#stage'), intro = $('#intro'), glow = $('.glow'), trySec = $('#try');
+        const navEl = $('nav'), navBar = $('.nav-bar'), navLinks = $$('nav .links a[href^="#"]'), navTargets = navLinks.map(a => $(a.getAttribute('href')));
+        const layers = $$('.layer').map(el => ({ el, d: +el.dataset.d }));
+        const films = $$('.film').map(el => ({ el, reel: el.querySelector('.reel'), max: 0, prev: -1 }));
+        const explodes = ['#inside', '#assess'].map(id => ({
+            el: $(id), plates: $$(id + ' .plate'), items: $$(id + ' .list li'), prev: -1, prevGap: -1, prevActive: -1
+        }));
+        const qcards = $$('.qcard'), tryItems = $$('#try .list li');
+        let prevTrack = -1, prevHidden = null, prevDeck = -1, prevScrolled = null, prevNav = -2, prevBar = -1, docMax = 1, rafId = 0;
 
-        <div class="steps">
-          <div class="steps__line" aria-hidden="true"></div>
-          <article class="step">
-            <span class="step__num">01</span>
-            <h3>Create / Join Classroom</h3>
-            <p>Faculty creates a classroom and students join using a classroom code.</p>
-          </article>
-          <article class="step">
-            <span class="step__num">02</span>
-            <h3>Learn &amp; Collaborate</h3>
-            <p>Students access notes, assignments, quizzes, groups and resources.</p>
-          </article>
-          <article class="step">
-            <span class="step__num">03</span>
-            <h3>Use AI</h3>
-            <p>Students use AI for questions, summaries, quizzes and study planning.</p>
-          </article>
-          <article class="step">
-            <span class="step__num">04</span>
-            <h3>Track Progress</h3>
-            <p>Students and faculty monitor academic performance through analytics and dashboards.</p>
-          </article>
-        </div>
-      </div>
-    </section>
+        const getProgress = (el, vh) => { const r = el.getBoundingClientRect(); return Math.min(1, Math.max(0, -r.top / (r.height - vh || 1))) };
 
-    <!-- ============ ANALYTICS SECTION ============ -->
-    <section class="section section--navy" id="analytics">
-      <div class="container">
-        <p class="eyebrow eyebrow--light">progress analytics</p>
-        <h2 class="section__heading section__heading--light section__heading--center">See Academic Progress at a Glance
-        </h2>
-        <p class="section__closer section__closer--light">Illustrative dashboard preview — <span
-            class="tag tag--sample">preview</span>, not connected to a live account.</p>
+        function measure() {
+            const cw = document.documentElement.clientWidth;
+            docMax = Math.max(1, document.documentElement.scrollHeight - innerHeight);
+            films.forEach(f => { f.max = Math.max(0, f.reel.scrollWidth - cw); f.prev = -1; });
+            explodes.forEach(ex => { ex.prev = -1; ex.prevGap = -1; ex.prevActive = -1; });
+            prevTrack = -1; prevHidden = null; prevDeck = -1; prevScrolled = null; prevNav = -2; prevBar = -1;
+        }
 
-        <div class="analytics-grid">
-          <div class="chart-card">
-            <p class="chart-card__title">Quiz Performance</p>
-            <canvas id="chartQuiz" height="180"></canvas>
-          </div>
-          <div class="chart-card">
-            <p class="chart-card__title">Assignment Completion</p>
-            <canvas id="chartAssignments" height="180"></canvas>
-          </div>
-          <div class="chart-card">
-            <p class="chart-card__title">Subject-wise Performance</p>
-            <canvas id="chartSubjects" height="180"></canvas>
-          </div>
-          <div class="chart-card">
-            <p class="chart-card__title">Weekly Progress</p>
-            <canvas id="chartWeekly" height="180"></canvas>
-          </div>
-        </div>
-      </div>
-    </section>
+        function deck(a) {
+            qcards.forEach((c, i) => {
+                const n = i - a;
+                c.style.transform = n < 0 ? 'translateX(-40%) rotateY(35deg)' : `translate3d(${n * 22}px,${n * 26}px,${-n * 120}px) rotateY(-8deg)`;
+                c.style.opacity = n < 0 ? 0 : 1 - n * .3;
+                c.style.zIndex = 3 - n; c.inert = n !== 0;
+            });
+            tryItems.forEach((el, i) => el.classList.toggle('on', i === a));
+        }
 
-    <!-- ============ BENEFITS SECTION ============ -->
-    <section class="section section--paper" id="benefits">
-      <div class="container">
-        <p class="eyebrow eyebrow--center">why smartclass ai</p>
-        <h2 class="section__heading section__heading--center">Why SmartClass AI?</h2>
+        function draw() {
+            rafId = 0;
+            const vh = innerHeight || 1, vw = innerWidth, sy = scrollY;
+            // Batch all layout reads before any style/DOM writes
+            const pTrack = calm ? 0 : getProgress(track, vh);
+            const pFilms = films.map(f => getProgress(f.el, vh));
+            const pExplodes = explodes.map(ex => getProgress(ex.el, vh));
+            const pDeck = Math.min(2, Math.floor(getProgress(trySec, vh) * 3));
+            let activeNav = -1;
+            for (let i = 0; i < navTargets.length; i++) {
+                const r = navTargets[i].getBoundingClientRect();
+                if (r.top <= vh * .45 && r.bottom > vh * .15) activeNav = i;
+            }
 
-       <div class="grid grid--4">
-  <div class="benefit">
-    <span class="benefit__icon"><i class="fa-solid fa-landmark" style="color: #6366f1;"></i></span>
-    <p>Centralized Classroom Management</p>
-  </div>
-  <div class="benefit">
-    <span class="benefit__icon"><i class="fa-solid fa-feather-pointed" style="color: #10b981;"></i></span>
-    <p>Reduced Faculty Workload</p>
-  </div>
-  <div class="benefit">
-    <span class="benefit__icon"><i class="fa-solid fa-box-archive" style="color: #f59e0b;"></i></span>
-    <p>Better Student Organization</p>
-  </div>
-  <div class="benefit">
-    <span class="benefit__icon"><i class="fa-solid fa-wand-magic-sparkles" style="color: #a855f7;"></i></span>
-    <p>Personalized AI Assistance</p>
-  </div>
-  <div class="benefit">
-    <span class="benefit__icon"><i class="fa-solid fa-handshake" style="color: #06b6d4;"></i></span>
-    <p>Improved Collaboration</p>
-  </div>
-  <div class="benefit">
-    <span class="benefit__icon"><i class="fa-solid fa-bolt" style="color: #eab308;"></i></span>
-    <p>Faster Academic Communication</p>
-  </div>
-  <div class="benefit">
-    <span class="benefit__icon"><i class="fa-solid fa-arrow-trend-up" style="color: #14b8a6;"></i></span>
-    <p>Better Progress Tracking</p>
-  </div>
-  <div class="benefit">
-    <span class="benefit__icon"><i class="fa-solid fa-rocket" style="color: #ef4444;"></i></span>
-    <p>Increased Student Productivity</p>
-  </div>
-</div>
-      </div>
-    </section>
+            // Writes only when section state changed
+            const scrolled = sy > 40;
+            if (scrolled !== prevScrolled) {
+                prevScrolled = scrolled;
+                navEl.classList.toggle('scrolled', scrolled);
+            }
+            const bar = calm ? 0 : Math.min(1, Math.max(0, sy / docMax));
+            if (bar !== prevBar) {
+                prevBar = bar;
+                navBar.style.transform = `scaleX(${bar})`;
+            }
+            if (activeNav !== prevNav) {
+                prevNav = activeNav;
+                navLinks.forEach((a, i) => a.classList.toggle('active', i === activeNav));
+            }
+            if (pTrack !== prevTrack) {
+                prevTrack = pTrack;
+                const cam = pTrack * .6;
+                layers.forEach(({ el, d }) => {
+                    const z = d - cam, s = d / Math.max(z, .12);
+                    el.style.transform = `scale3d(${s},${s},1)`;
+                    el.style.opacity = Math.min(1, Math.max(0, (z - .12) * 3));
+                });
+                intro.style.opacity = Math.max(0, 1 - pTrack * 2.5);
+                const hidden = pTrack > .4;
+                if (hidden !== prevHidden) { prevHidden = hidden; intro.style.visibility = hidden ? 'hidden' : 'visible'; }
+            }
 
-    <!-- ============ CTA SECTION ============ -->
-    <section class="cta" id="get-started">
-      <div class="container cta__inner">
-        <h2>Ready to Build a Smarter Classroom?</h2>
-        <p>Bring teaching, learning, collaboration and AI together in one platform.</p>
-        <div class="cta__actions">
-          <a href="{{ url_for('signup') }}" class="btn btn--primary btn--lg">Get Started</a>
-          <a href="#features" class="btn btn--outline btn--lg">Explore SmartClass AI</a>
-        </div>
-      </div>
-    </section>
-  </main>
+            films.forEach((f, i) => {
+                const p = pFilms[i];
+                if (p !== f.prev) {
+                    f.prev = p;
+                    f.reel.style.transform = calm ? 'none' : `translate3d(${-p * f.max}px,0,0)`;
+                }
+            });
 
-  <!-- ============ FOOTER ============ -->
-  <footer class="footer" id="contact">
-    <div class="container footer__grid">
-      <div class="footer__brand">
-        <p class="navbar__logo-text footer__logo">SmartClass <em>AI</em></p>
-        <p>Smart technology for smarter education.</p>
-      </div>
+            if (pDeck !== prevDeck) { prevDeck = pDeck; deck(pDeck); }
 
-      <div class="footer__col">
-        <h4>Site</h4>
-        <a href="#home">Home</a>
-        <a href="#features">Features</a>
-        <a href="#about">About</a>
-        <a href="#contact">Contact</a>
-      </div>
+            explodes.forEach((ex, i) => {
+                const q = pExplodes[i];
+                if (q === ex.prev) return;
+                ex.prev = q;
+                const gap = calm ? 60 : Math.min(1, q * 2.5) * (vw < 760 ? 48 : 80);
+                const active = Math.min(4, Math.floor(q * 5));
+                if (gap !== ex.prevGap) {
+                    ex.prevGap = gap;
+                    ex.plates.forEach((el, idx) => { el.style.transform = `translateZ(${(idx - 2) * gap + 4 * idx}px)`; });
+                }
+                if (active !== ex.prevActive) {
+                    ex.prevActive = active;
+                    ex.plates.forEach((el, idx) => el.classList.toggle('on', idx === 4 - active));
+                    ex.items.forEach((el, idx) => el.classList.toggle('on', idx === active));
+                }
+            });
+        }
 
-      <div class="footer__col">
-        <h4>Account</h4>
-        <a href="{{ url_for('login') }}">Login</a>
-        <a href="{{ url_for('signup') }}">Register</a>
-      </div>
+        function scheduleDraw() { if (!rafId) rafId = requestAnimationFrame(draw); }
+        addEventListener('scroll', scheduleDraw, { passive: true });
+        addEventListener('resize', () => { measure(); scheduleDraw(); }, { passive: true });
 
-      <div class="footer__col">
-        <h4>About the Project</h4>
-        <p class="footer__tech">
-          AI-Smart Collaborative Classroom is designed to enhance
-          teaching and learning through AI-powered tools, collaboration,
-          and intelligent performance insights.
-        </p>
-      </div>
-    </div>
-    <div class="container footer__bottom">
-      <p>© 2026 SmartClass AI. All Rights Reserved.</p>
-      <!-- <p class="footer__project-tag">Final-year Computer Science project — frontend preview.</p> -->
-    </div>
-  </footer>
+        let glowRaf = 0, gx = 0, gy = 0;
+        stage.addEventListener('pointermove', e => {
+            gx = e.clientX; gy = e.clientY;
+            if (!glowRaf) glowRaf = requestAnimationFrame(() => { glowRaf = 0; glow.style.transform = `translate3d(${gx}px,${gy}px,0)`; });
+        }, { passive: true });
 
-  <!-- Toast for "demo" notice on non-functional buttons -->
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-
-
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.4/chart.umd.min.js"></script>
-  <script src="/js/main.js"></script>
+        const roles = [
+            [['Join class', 'Attend live sessions from your browser.'], ['Take tests', 'Answer quizzes and coding tests in one place.'], ['Manage your space', 'Your profile, notifications, classes and personal data.']],
+            [['Run class', 'Host virtual sessions and collect attendance.'], ['Build quizzes', 'Create questions from your own teaching files.'], ['Manage your rooms', 'Delete sessions, export data or reset a classroom.']]
+        ];
+        function show(r) {
+            $('#cols').innerHTML = roles[r].map(([t, d]) => `<div><h3>${t}</h3><p>${d}</p></div>`).join('');
+            $$('.switch button').forEach(b => b.setAttribute('aria-pressed', b.dataset.r == r));
+        }
+        $$('.switch button').forEach(b => b.onclick = () => show(b.dataset.r));
+        $$('.opt').forEach(b => b.onclick = () => {
+            const c = b.closest('.qcard'), ok = b.hasAttribute('data-ok');
+            c.querySelectorAll('.opt').forEach(o => o.classList.remove('yes', 'no'));
+            b.classList.add(ok ? 'yes' : 'no');
+            c.querySelector('p').textContent = ok ? (c.nextElementSibling ? 'Correct. Scroll for the next one.' : 'Correct.') : 'Not quite. Try again.';
+        });
+        show(0); measure(); draw();
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measure(); scheduleDraw(); });
+    </script>
 </body>
 
 </html>
