@@ -5568,6 +5568,13 @@ html {
   -webkit-backdrop-filter: none !important;
 }
 
+@media (min-width: 992px) {
+  [data-bs-theme="light"] #mainNav.navbar,
+  [data-bs-theme="dark"] #mainNav.navbar {
+    position: absolute !important;
+  }
+}
+
 [data-bs-theme="dark"] .navbar__logo-text,
 [data-bs-theme="dark"] .navbar__links a {
   color: #f1f5f9 !important;

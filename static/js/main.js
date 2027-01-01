@@ -164,3 +164,16 @@ function sendBrowserNotif(title, body) {
     new Notification(title, { body, icon: '/static/images/icon.png' });
   }
 }
+
+/* ── Navbar scroll disconnect (stick only middle nav on desktop) ────────── */
+(function initNavbarScrollDisconnect() {
+  function updateNavScrollState() {
+    const nav = document.getElementById('mainNav');
+    if (!nav) return;
+    nav.classList.toggle('is-scrolled', window.scrollY > 24);
+  }
+
+  window.addEventListener('scroll', updateNavScrollState, { passive: true });
+  document.addEventListener('DOMContentLoaded', updateNavScrollState);
+  updateNavScrollState();
+})();

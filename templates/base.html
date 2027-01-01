@@ -5,6 +5,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Smart Collaborative Learning Platform </title>
+<link rel="icon"
+      type="image/png"
+      href="{{ url_for('static', filename='images/favicon.png') }}">
+
 
   <!-- Bootstrap 5.3 -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" />
@@ -145,10 +149,16 @@
     <div class="container-fluid px-4">
 
       <!-- Brand -->
-      <a class="navbar-brand fw-bold"
-        href="{{ url_for('faculty_dashboard') if session.get('user_type') == 'faculty' else url_for('dashboard') }}">
-        <i class="fas fa-graduation-cap me-2"></i>AI SmartClass
-      </a>
+      <a class="navbar-brand fw-bold d-flex align-items-center"
+   href="{{ url_for('faculty_dashboard') if session.get('user_type') == 'faculty' else url_for('dashboard') }}">
+  <img src="{{ url_for('static', filename='images/favicon.png') }}" 
+  
+       alt="AI SmartClass Logo" 
+       height="30" 
+       class="d-inline-block align-text-top me-2">
+  AI SmartClass
+</a>
+
 
       <!-- Hamburger -->
       <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navMenu"
@@ -259,15 +269,15 @@
         </ul>
 
         <!-- Right-side controls -->
-        <div class="d-flex align-items-center gap-3">
+        <div class="d-flex align-items-center gap-2 navbar-actions-pill">
 
-          <!-- Dark-mode toggle -->
-          <div class="theme-toggle" title="Toggle dark mode">
-            <input class="form-check-input" type="checkbox" id="darkToggle" role="switch" autocomplete="off" />
+          <!-- Dark-mode single-click toggle -->
+          <div class="theme-toggle" title="Toggle light / dark mode">
+            <input class="form-check-input" type="checkbox" id="darkToggle" role="switch" autocomplete="off"
+              aria-label="Toggle dark mode" />
             <label class="theme-toggle__track" for="darkToggle">
-              <span class="theme-toggle__icon theme-toggle__icon--sun"><i class="fas fa-sun"></i></span>
-              <span class="theme-toggle__icon theme-toggle__icon--moon"><i class="fas fa-moon"></i></span>
-              <span class="theme-toggle__thumb"></span>
+              <span class="theme-toggle__icon theme-toggle__icon--sun" aria-hidden="true"><i class="fas fa-sun"></i></span>
+              <span class="theme-toggle__icon theme-toggle__icon--moon" aria-hidden="true"><i class="fas fa-moon"></i></span>
               <span class="visually-hidden">Toggle dark mode</span>
             </label>
             <script>
@@ -280,11 +290,10 @@
 
           <!-- Notification Bell Dropdown -->
           <div class="dropdown notification-dropdown" id="notificationDropdownContainer">
-            <button class="btn btn-sm position-relative rounded-pill px-3 py-1"
-              style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;"
+            <button class="btn btn-sm position-relative rounded-circle"
               id="notificationBellBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"
               title="Notifications">
-              <i class="fas fa-bell" style="color:#fbbf24;"></i>
+              <i class="fas fa-bell"></i>
               <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger d-none"
                 id="notifBadgeCount">
                 0
@@ -322,17 +331,31 @@
           <!-- User dropdown -->
           <div class="dropdown user-menu">
             <button class="user-menu__toggle btn btn-sm dropdown-toggle"
-              style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.22);color:#fff;"
               data-bs-toggle="dropdown" aria-expanded="false">
               {% if session.user_avatar %}
-              <img src="{{ url_for('static', filename='uploads/avatars/' ~ session.user_avatar) }}" alt="avatar"
-                style="width:20px;height:20px;border-radius:50%;object-fit:cover;margin-right:6px;">
+              <img class="user-menu__avatar-img"
+                src="{{ url_for('static', filename='uploads/avatars/' ~ session.user_avatar) }}" alt="avatar">
               {% else %}
-              <i class="fas fa-user-circle me-1"></i>
+              <span class="user-menu__avatar" aria-hidden="true">{{ (session.user_name or 'U')[:1]|upper }}</span>
               {% endif %}
-              {{ session.user_name }}
+              <span class="user-menu__name">{{ session.user_name }}</span>
             </button>
             <ul class="user-menu__list dropdown-menu dropdown-menu-end shadow">
+              <li class="user-menu__header">
+                {% if session.user_avatar %}
+                <img class="user-menu__header-img"
+                  src="{{ url_for('static', filename='uploads/avatars/' ~ session.user_avatar) }}" alt="avatar">
+                {% else %}
+                <span class="user-menu__avatar user-menu__avatar--lg" aria-hidden="true">{{ (session.user_name or 'U')[:1]|upper }}</span>
+                {% endif %}
+                <div class="user-menu__header-info">
+                  <span class="user-menu__header-name">{{ session.user_name }}</span>
+                  <span class="user-menu__role">{{ 'Faculty' if session.get('user_type') == 'faculty' else 'Student' }}</span>
+                </div>
+              </li>
+              <li>
+                <hr class="dropdown-divider">
+              </li>
               <li>
                 <a class="dropdown-item {% if request.endpoint == 'profile' %}active{% endif %}"
                   href="{{ url_for('profile') }}" {% if request.endpoint=='profile' %}aria-current="page" {% endif %}>

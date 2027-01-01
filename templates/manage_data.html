@@ -249,7 +249,7 @@
         <form method="POST" action="{{ url_for('faculty_manage_data_delete_classroom', class_id=cls.id) }}"
               class="d-flex flex-wrap align-items-center gap-2"
               onsubmit="const code = (this.confirm_code.value || '').trim().toUpperCase(); if (code !== '{{ cls.class_code|upper }}') { alert('Please type the exact Class Code ({{ cls.class_code }}) to confirm.'); return false; } return confirm('Permanently delete classroom {{ cls.class_name|escape }} ({{ cls.class_code }}) and all files/records?');">
-          <input type="text" name="confirm_code" class="form-control" style="max-width: 210px;"
+          <input type="text" name="confirm_code" class="form-control" style="max-width: 225px;"
                  placeholder="Type Class Code: {{ cls.class_code }}" required>
           <button type="submit" class="btn btn-danger rounded-pill px-4 fw-semibold">
             <i class="fas fa-trash me-1"></i>Delete Classroom

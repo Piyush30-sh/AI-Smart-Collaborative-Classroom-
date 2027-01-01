@@ -10,6 +10,7 @@ Production:   gunicorn --bind 0.0.0.0:$PORT app:app
 import os
 import socket
 import webbrowser
+from flask import Flask, render_template, send_from_directory
 
 from classroom_app import create_app, socketio
 from classroom_app.config import (
@@ -34,6 +35,14 @@ UPLOAD_FOLDER = get_upload_folder()
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 app = create_app()
+
+@app.route('/favicon.ico')
+def favicon():
+    return send_from_directory(
+        os.path.join(app.root_path, 'static', 'images'),
+        'favicon.png',
+        mimetype='image/png'
+    )
 
 # Initialize database tables when the module is imported so serverless hosts
 # have the schema available without relying on __main__ startup code.
