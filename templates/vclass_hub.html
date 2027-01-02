@@ -36,7 +36,7 @@
         <form method="POST" action="{{ url_for('vclass_start') }}">
           <div class="mb-3">
             <label class="form-label fw-semibold small">Class / Batch</label>
-            <select name="classroom_id" class="form-select" required>
+            <select name="classroom_id" class="form-select rounded-4" required>
               <option value="">Select a classroom...</option>
               {% for c in classrooms %}
               <option value="{{ c.id }}">[{{ c.class_code }}] {{ c.class_name }} ({{ c.student_count }} students)
@@ -46,7 +46,7 @@
           </div>
           <div class="mb-3">
             <label class="form-label fw-semibold small">Session Title / Topic</label>
-            <input type="text" name="title" class="form-control" placeholder="e.g., Unit 3: Operating Systems Deadlocks"
+            <input type="text" name="title" class="form-control rounded-4" placeholder="e.g., Unit 3: Operating Systems Deadlocks"
               required>
           </div>
           <div class="form-check form-switch mb-4">

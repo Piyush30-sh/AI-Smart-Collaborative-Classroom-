@@ -1,94 +1,236 @@
-"""Quiz source text extraction, NLP fallback generation, sanitization, and export services."""
+"""Quiz source text extraction, lightweight NLP MCQ generation, validation, and export services."""
 
 import io
+import math
 import random
 import re
-from collections import Counter
+import time
+from collections import Counter, defaultdict
 from datetime import datetime
 
 from docx import Document
 from flask import make_response
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from ai_engine.mcq_engine import build_smart_quiz
 from classroom_app.database import get_db
 
-QUIZ_MAX_QUESTIONS = 5
-QUIZ_MIN_SENTENCE_WORDS = 8
-QUIZ_MAX_SENTENCE_WORDS = 45
+QUIZ_DEFAULT_LIMIT = 5
+QUIZ_MAX_LIMIT = 10
+QUIZ_MIN_SENTENCE_WORDS = 7
+QUIZ_MAX_SENTENCE_WORDS = 55
+
 QUIZ_STOPWORDS = {
-    "about", "after", "again", "also", "because", "been", "being", "between",
-    "could", "doing", "during", "each", "from", "have", "having", "into", "most",
-    "other", "over", "such", "than", "that", "their", "there", "these", "they",
-    "this", "those", "through", "under", "very", "were", "what", "when", "where",
-    "which", "while", "with", "would", "your", "student", "study", "subject",
-    "chapter", "section", "page", "pages", "figure", "table", "example",
-    "can", "may", "might", "must", "should", "will", "shall", "using",
-    "used", "use", "however", "therefore", "thus", "then",
-    "onto", "across", "within", "without",
+    "about", "above", "across", "after", "again", "against", "almost", "alone",
+    "along", "already", "also", "although", "always", "among", "another", "anyone",
+    "anything", "around", "because", "before", "behind", "being", "below", "between",
+    "both", "cannot", "chapter", "could", "doing", "during", "each", "either",
+    "enough", "every", "example", "figure", "first", "following", "former", "from",
+    "further", "have", "having", "hence", "here", "however", "including", "instead",
+    "into", "itself", "just", "later", "latter", "less", "like", "likely", "made",
+    "mainly", "make", "making", "many", "might", "more", "most", "much", "must",
+    "neither", "never", "next", "none", "often", "only", "onto", "other", "others",
+    "otherwise", "over", "page", "pages", "part", "perhaps", "quite", "rather",
+    "really", "same", "section", "several", "shall", "should", "since", "some",
+    "something", "sometimes", "still", "student", "students", "study", "subject",
+    "such", "table", "than", "that", "their", "them", "then", "there", "therefore",
+    "these", "they", "this", "those", "though", "through", "throughout", "thus",
+    "together", "toward", "towards", "under", "unless", "until", "upon", "used",
+    "using", "usually", "very", "well", "were", "what", "whatever", "when",
+    "whenever", "where", "whereas", "whether", "which", "while", "whose", "will",
+    "with", "within", "without", "would", "your",
 }
 
-QUIZ_CUE_PATTERNS = [
-    r"\b(is|are|was|were)\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-    r"\bmeans\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-    r"\brefers?\s+to\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-    r"\bdefined\s+as\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-    r"\bconsists?\s+of\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-    r"\bincludes?\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-    r"\brepresents?\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-    r"\bresults?\s+in\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-    r"\bleads?\s+to\s+(?:the\s+)?(.{4,120}?)\s*(?:[.;,]|$)",
-]
-
-QUIZ_GENERIC_CHOICES = [
-    "concept", "method", "process", "principle", "factor", "system", "result", "effect",
-    "feature", "property", "idea", "stage", "cause", "example", "solution",
-]
-
-QUIZ_GENERIC_PHRASES = {
-    "main idea",
-    "important concepts",
-    "important concept",
-    "these tasks",
-    "this pdf",
-    "sample quiz pdf",
-    "overview",
-    "core concepts",
-    "revision notes",
-    "real-world applications",
-    "use this pdf",
-    "regular sentences",
-    "multiple-choice questions",
-    "the main idea",
+QUIZ_BANNED_OPTIONS = {
+    "before", "after", "model", "concept", "method", "process", "principle",
+    "factor", "system", "result", "effect", "feature", "property", "idea",
+    "stage", "cause", "example", "solution", "overview", "notes", "summary",
+    "chapter", "section", "page", "figure", "table", "pdf", "document",
+    "this", "that", "these", "those", "they", "them", "their", "there",
+    "something", "anything", "everything", "nothing", "someone", "anyone",
+    "none", "other", "others", "main idea", "important concepts",
 }
 
-QUIZ_GENERIC_WORDS = {
-    "important", "concept", "concepts", "overview", "notes", "applications",
-    "review", "sample", "question", "questions", "sentence", "sentences",
-    "tasks", "idea", "ideas", "pdf",
+NARRATIVE_PRONOUNS = {"he", "she", "him", "her", "his", "hers", "i", "we", "me", "my", "our"}
+NARRATIVE_VERBS = {
+    "walked", "ran", "laughed", "cried", "whispered", "shouted", "smiled",
+    "frowned", "woke", "slept", "ate", "drank", "stared", "wondered", "remembered",
+    "promised", "replied", "asked", "told", "felt", "loved", "hated",
 }
 
-QUIZ_BAD_ANSWER_WORDS = {
-    "perform", "learns", "learn", "uses", "used", "using", "helps", "allows",
-    "combines", "supports", "creates", "creating", "made", "make", "making",
-    "field", "human", "normally", "requiring", "that", "these", "this", "those",
-    "carry", "needs", "include", "includes", "contains", "contain", "produce",
-    "produces", "real", "world", "tasks",
+CATEGORY_KEYWORDS = {
+    "protocol": {"protocol", "protocols", "tcp", "udp", "http", "https", "dns", "ip", "icmp", "arp", "smtp", "ftp", "ssh", "tls", "ssl", "dhcp", "snmp"},
+    "network_type": {"pan", "lan", "man", "wan", "wlan", "network", "networks", "topology", "intranet", "extranet"},
+    "device": {"router", "routers", "switch", "switches", "hub", "bridge", "gateway", "modem", "repeater", "firewall", "firewalls", "proxy", "server", "host"},
+    "security": {"firewall", "firewalls", "encryption", "decryption", "authentication", "authorization", "cipher", "certificate", "vpn", "malware", "phishing", "intrusion", "hash", "key"},
+    "addressing": {"ipv4", "ipv6", "mac", "ip", "subnet", "cidr", "port", "ports", "address", "addresses", "mask", "nat"},
+    "layer": {"layer", "layers", "osi", "application", "transport", "network", "datalink", "physical", "session", "presentation"},
 }
 
-QUIZ_DEFINITION_CUES = (
-    "is", "are", "was", "were", "means", "refers to", "defined as",
-    "consists of", "includes", "represents", "results in", "leads to",
-)
+CATEGORY_LABELS = {
+    "protocol": "protocol",
+    "network_type": "network type",
+    "device": "network device",
+    "security": "security mechanism",
+    "addressing": "addressing concept",
+    "layer": "network layer",
+    "term": "concept",
+}
+
+
+def _strip_repeated_headers_footers(pages_lines: list[list[str]]) -> list[list[str]]:
+    """Remove lines that repeat at the top or bottom across multiple pages."""
+    if len(pages_lines) < 2:
+        return pages_lines
+
+    def _norm_edge(line: str) -> str:
+        return re.sub(r"\d+", "#", line.strip().lower())
+
+    edge_counts: Counter = Counter()
+    for lines in pages_lines:
+        if not lines:
+            continue
+        candidates = set()
+        for line in lines[:2] + lines[-2:]:
+            if len(line) <= 85:
+                candidates.add(_norm_edge(line))
+        for cand in candidates:
+            edge_counts[cand] += 1
+
+    threshold = max(2, len(pages_lines) // 2)
+    repeated = {cand for cand, count in edge_counts.items() if count >= threshold}
+    if not repeated:
+        return pages_lines
+
+    cleaned_pages = []
+    for lines in pages_lines:
+        kept = []
+        for idx, line in enumerate(lines):
+            is_edge = idx < 2 or idx >= len(lines) - 2
+            if is_edge and len(line) <= 85 and _norm_edge(line) in repeated:
+                continue
+            kept.append(line)
+        cleaned_pages.append(kept)
+    return cleaned_pages
+
+
+def _clean_extracted_pages(raw_pages: list[str]) -> str:
+    """Clean extracted PDF pages: remove page numbers, headers/footers, broken wraps, and duplicates."""
+    page_number_re = re.compile(
+        r"^(?:page\s*)?\d+(?:\s*(?:/|of)\s*\d+)?$|^[-–—•*]\s*\d+\s*[-–—•*]$",
+        re.IGNORECASE,
+    )
+    isolated_noise_re = re.compile(r"^[\W_]+$")
+
+    pages_lines: list[list[str]] = []
+    for raw_page in raw_pages:
+        if not raw_page:
+            pages_lines.append([])
+            continue
+        # Rejoin words hyphenated across line breaks before splitting lines
+        page_text = re.sub(r"([A-Za-z]{2,})-\s*\r?\n\s*([A-Za-z]{2,})", r"\1\2", raw_page)
+        lines = []
+        for raw_line in page_text.splitlines():
+            line = re.sub(r"[ \t]+", " ", raw_line).strip()
+            if not line:
+                continue
+            if page_number_re.match(line) or isolated_noise_re.match(line):
+                continue
+            if len(line) <= 2 and not line.isalnum():
+                continue
+            lines.append(line)
+        pages_lines.append(lines)
+
+    pages_lines = _strip_repeated_headers_footers(pages_lines)
+
+    # Reconstruct paragraphs/sentences broken across lines
+    reconstructed_blocks: list[str] = []
+    buffer = ""
+    for lines in pages_lines:
+        for line in lines:
+            is_bullet = bool(re.match(r"^(?:[•\-\*▪◦]|\d+[\.\)])\s+", line))
+            if is_bullet:
+                line = re.sub(r"^[•\-\*▪◦]\s+", "", line).strip()
+                if buffer:
+                    reconstructed_blocks.append(buffer)
+                    buffer = ""
+                reconstructed_blocks.append(line if re.search(r"[.!?]$", line) else f"{line}.")
+                continue
+
+            if _looks_like_quiz_heading(line):
+                if buffer:
+                    reconstructed_blocks.append(buffer)
+                    buffer = ""
+                reconstructed_blocks.append(line)
+                continue
+
+            if not buffer:
+                buffer = line
+            elif re.search(r"[.!?]$", buffer):
+                reconstructed_blocks.append(buffer)
+                buffer = line
+            else:
+                buffer = f"{buffer} {line}"
+
+        if buffer:
+            reconstructed_blocks.append(buffer)
+            buffer = ""
+
+    # Deduplicate blocks/lines while preserving order
+    seen_blocks = set()
+    final_blocks = []
+    for block in reconstructed_blocks:
+        norm = re.sub(r"\s+", " ", block).strip()
+        if not norm:
+            continue
+        key = norm.lower()
+        if key in seen_blocks:
+            continue
+        seen_blocks.add(key)
+        final_blocks.append(norm)
+
+    return "\n".join(final_blocks).strip()
 
 
 def _extract_pdf_text(uploaded_file) -> str:
-    uploaded_file.stream.seek(0)
-    reader = PdfReader(uploaded_file.stream)
-    pages = []
+    """Extract and clean text from an uploaded PDF, raising clear ValueErrors on failure."""
+    try:
+        uploaded_file.stream.seek(0)
+        reader = PdfReader(uploaded_file.stream)
+    except PdfReadError as exc:
+        raise ValueError("The uploaded file is not a valid or readable PDF.") from exc
+    except Exception as exc:
+        raise ValueError("Could not open the PDF file. Please verify it is not corrupted.") from exc
+
+    if reader.is_encrypted:
+        try:
+            decrypted = reader.decrypt("")
+            if not decrypted:
+                raise ValueError("This PDF is password-protected. Please upload an unlocked PDF.")
+        except Exception as exc:
+            raise ValueError("This PDF is password-protected. Please upload an unlocked PDF.") from exc
+
+    if not reader.pages:
+        raise ValueError("The uploaded PDF contains no pages.")
+
+    raw_pages = []
     for page in reader.pages:
-        pages.append(page.extract_text() or "")
-    return "\n".join(pages).strip()
+        try:
+            raw_pages.append(page.extract_text() or "")
+        except Exception:
+            raw_pages.append("")
+
+    total_chars = sum(len(re.sub(r"\s+", "", p)) for p in raw_pages)
+    if total_chars < 30:
+        raise ValueError(
+            "No readable text was found in this PDF. If it is a scanned document, please upload a text-based PDF, DOCX, or TXT file."
+        )
+
+    cleaned = _clean_extracted_pages(raw_pages)
+    if len(re.sub(r"\s+", "", cleaned)) < 30:
+        raise ValueError("The PDF did not contain enough readable text after cleaning.")
+    return cleaned
 
 
 def extract_quiz_source_text(uploaded_file) -> str:
@@ -99,22 +241,25 @@ def extract_quiz_source_text(uploaded_file) -> str:
         return _extract_pdf_text(uploaded_file)
 
     if filename.endswith(".docx"):
-        uploaded_file.stream.seek(0)
-        document = Document(io.BytesIO(uploaded_file.read()))
+        try:
+            uploaded_file.stream.seek(0)
+            document = Document(io.BytesIO(uploaded_file.read()))
+        except Exception as exc:
+            raise ValueError("Could not read the Word (.docx) file. Please verify it is valid.") from exc
+
         sections = []
         for paragraph in document.paragraphs:
             if paragraph.text.strip():
                 sections.append(paragraph.text.strip())
         for table in document.tables:
             for row in table.rows:
-                row_text = " | ".join(
-                    cell.text.strip()
-                    for cell in row.cells
-                    if cell.text.strip()
-                )
+                row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
                 if row_text:
                     sections.append(row_text)
-        return "\n".join(sections).strip()
+        result = "\n".join(sections).strip()
+        if not result:
+            raise ValueError("The uploaded Word document is empty.")
+        return result
 
     if filename.endswith(".txt"):
         uploaded_file.stream.seek(0)
@@ -126,27 +271,9 @@ def extract_quiz_source_text(uploaded_file) -> str:
                     return text.strip()
             except (UnicodeDecodeError, LookupError):
                 continue
-        return ""
+        raise ValueError("The uploaded TXT file is empty or unreadable.")
 
     raise ValueError("Unsupported file format. Use PDF, DOCX, or TXT.")
-
-
-def _normalize_quiz_text(text: str) -> str:
-    normalized = re.sub(r"\r\n?", "\n", text or "")
-    normalized = re.sub(r"\n{2,}", ". ", normalized)
-    normalized = re.sub(r"[\t ]+", " ", normalized)
-    normalized = re.sub(r"\s*\n\s*", " ", normalized)
-    return re.sub(r"\s+", " ", normalized).strip()
-
-
-def _split_quiz_sentences(text: str):
-    sentences = []
-    for sentence in re.split(r"(?<=[.!?])\s+", text):
-        cleaned = sentence.strip().strip("•-–—")
-        word_count = len(cleaned.split())
-        if QUIZ_MIN_SENTENCE_WORDS <= word_count <= QUIZ_MAX_SENTENCE_WORDS:
-            sentences.append(cleaned)
-    return sentences
 
 
 def _looks_like_quiz_heading(line: str) -> bool:
@@ -161,7 +288,11 @@ def _looks_like_quiz_heading(line: str) -> bool:
     if word_count > 10:
         return False
 
-    if re.search(r"\b(is|are|was|were|means|refers?|defined|consists?|includes?|results?|leads?|helps|allows|supports|combines|uses|can|may|might|should)\b", cleaned, re.IGNORECASE):
+    if re.search(
+        r"\b(is|are|was|were|means|refers?|defined|consists?|includes?|results?|leads?|helps|allows|supports|combines|uses|connects|forwards|routes|encrypts|provides|operates)\b",
+        cleaned,
+        re.IGNORECASE,
+    ):
         return False
 
     alpha_words = [word for word in words if re.search(r"[A-Za-z]", word)]
@@ -169,405 +300,738 @@ def _looks_like_quiz_heading(line: str) -> bool:
         return True
 
     title_like = sum(1 for word in alpha_words if word[:1].isupper()) / len(alpha_words) >= 0.6
-    short_and_title_like = word_count <= 6 and title_like
-    title_with_colon = word_count <= 8 and ":" in cleaned and title_like
-    return short_and_title_like or title_with_colon
+    return word_count <= 8 and title_like
 
 
-def _quiz_content_text(text: str) -> str:
+def _split_clean_sentences(text: str) -> list[str]:
+    """Segment text into deduplicated, grammatically complete educational sentences."""
     body_lines = []
     for raw_line in re.split(r"\r?\n", text or ""):
         line = re.sub(r"\s+", " ", raw_line).strip()
         if not line or _looks_like_quiz_heading(line):
             continue
         body_lines.append(line)
-    return " ".join(body_lines)
 
+    joined = " ".join(body_lines)
+    joined = re.sub(r"\s+", " ", joined).strip()
+    if not joined:
+        return []
 
-def _clean_quiz_phrase(text: str) -> str:
-    cleaned = re.sub(r"\s+", " ", text or "").strip(" \t\n\r.,;:!?()[]{}-")
-    cleaned = re.sub(r"^(?:the|a|an)\s+", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\b(?:and|or|of|to|in|for|with|on|at|by)\s*$", "", cleaned, flags=re.IGNORECASE)
-    return cleaned.strip()
-
-
-def _quiz_words(text: str):
-    return [
-        token.lower()
-        for token in re.findall(r"[A-Za-z][A-Za-z\-']+", text or "")
-        if len(token) >= 4 and token.lower() not in QUIZ_STOPWORDS
-    ]
-
-
-def _phrase_candidates_for_sentence(sentence: str):
-    words = _quiz_words(sentence)
-    candidates = []
-    for size in (3, 2, 1):
-        for index in range(0, len(words) - size + 1):
-            candidate = " ".join(words[index:index + size]).strip()
-            if len(candidate.split()) == 1 and candidate in QUIZ_STOPWORDS:
-                continue
-            candidates.append(candidate)
-    return candidates
-
-
-def _extract_definition_pair(sentence: str):
-    patterns = [
-        r"\b(?P<subject>.+?)\s+(?:is|are|was|were)\s+(?:the|a|an|one of the|part of the|type of|form of|kind of)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-        r"\b(?P<subject>.+?)\s+means\s+(?:the|a|an)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-        r"\b(?P<subject>.+?)\s+refers?\s+to\s+(?:the|a|an)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-        r"\b(?P<subject>.+?)\s+defined\s+as\s+(?:the|a|an)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-        r"\b(?P<subject>.+?)\s+consists?\s+of\s+(?:the|a|an)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-        r"\b(?P<subject>.+?)\s+includes?\s+(?:the|a|an)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-        r"\b(?P<subject>.+?)\s+represents?\s+(?:the|a|an)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-        r"\b(?P<subject>.+?)\s+results?\s+in\s+(?:the|a|an)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-        r"\b(?P<subject>.+?)\s+leads?\s+to\s+(?:the|a|an)?\s*(?P<predicate>[^.;:]{4,140}?)\s*(?:[.;,]|$)",
-    ]
-
-    for pattern in patterns:
-        match = re.search(pattern, sentence, re.IGNORECASE)
-        if not match:
+    seen = set()
+    sentences = []
+    for raw_sent in re.split(r"(?<=[.!?])\s+", joined):
+        sent = raw_sent.strip().strip("•-–—")
+        if not sent or not re.search(r"[A-Za-z]{3,}", sent):
             continue
-        subject = _clean_quiz_phrase(re.split(r"[,;:]", match.group("subject"), maxsplit=1)[0])
-        predicate = _clean_quiz_phrase(match.group("predicate"))
-        if subject and predicate and _is_valid_quiz_answer(subject):
-            return subject, predicate
-    return None, None
+        words = sent.split()
+        if not (QUIZ_MIN_SENTENCE_WORDS <= len(words) <= QUIZ_MAX_SENTENCE_WORDS):
+            continue
+        if _is_meta_or_narrative_sentence(sent):
+            continue
+        key = sent.lower()
+        if key not in seen:
+            seen.add(key)
+            sentences.append(sent)
+    return sentences
 
 
-def _find_original_phrase(sentence: str, phrase: str):
-    if not phrase:
-        return ""
-    match = re.search(rf"\b{re.escape(phrase)}\b", sentence, re.IGNORECASE)
-    return match.group(0).strip() if match else phrase
-
-
-def _is_valid_quiz_answer(answer: str) -> bool:
-    cleaned = _clean_quiz_phrase(answer).lower()
-    if not cleaned:
-        return False
-    if cleaned in QUIZ_GENERIC_PHRASES:
-        return False
-    if cleaned.startswith(("this ", "that ", "these ", "those ", "important ", "use this ", "sample ")):
-        return False
-
-    words = cleaned.split()
-    if len(words) == 1:
-        return len(cleaned) >= 4 and cleaned not in QUIZ_GENERIC_WORDS and cleaned not in QUIZ_STOPWORDS
-    if len(words) > 4:
-        return False
-    if any(word in QUIZ_BAD_ANSWER_WORDS for word in words):
-        return False
-    return True
-
-
-def _is_meta_quiz_sentence(sentence: str) -> bool:
-    lowered = re.sub(r"\s+", " ", sentence or "").strip().lower()
-    if not lowered:
+def _is_meta_or_narrative_sentence(sentence: str) -> bool:
+    """Filter out document boilerplate and narrative story sentences."""
+    lowered = sentence.lower()
+    meta_phrases = (
+        "main idea", "important concepts", "use this pdf", "sample quiz pdf",
+        "multiple-choice questions", "contains regular sentences", "test the quiz generator",
+        "click here", "all rights reserved", "copyright", "table of contents",
+    )
+    if any(phrase in lowered for phrase in meta_phrases):
         return True
-    return any(
-        phrase in lowered
-        for phrase in (
-            "main idea",
-            "important concepts",
-            "use this pdf",
-            "sample quiz pdf",
-            "multiple-choice questions",
-            "contains regular sentences",
-            "regular sentences",
-            "test the quiz generator",
+
+    tokens = re.findall(r"[A-Za-z']+", lowered)
+    if not tokens:
+        return True
+
+    pronoun_hits = sum(1 for t in tokens if t in NARRATIVE_PRONOUNS)
+    narrative_verb_hits = sum(1 for t in tokens if t in NARRATIVE_VERBS)
+    has_tech_signal = bool(re.search(r"\b[A-Z]{2,}[0-9]*\b", sentence)) or bool(
+        re.search(
+            r"\b(is|are|means|refers|defined|protocol|network|device|layer|address|packet|data|system|security|algorithm|function|difference|unlike|whereas)\b",
+            lowered,
         )
     )
 
-
-def _extract_salient_phrase(sentence: str, phrase_frequency: Counter, token_frequency: Counter):
-    best_phrase = None
-    best_score = -1
-
-    words = _quiz_words(sentence)
-    if not words:
-        return None
-
-    for candidate in _phrase_candidates_for_sentence(sentence):
-        if not _is_valid_quiz_answer(candidate):
-            continue
-        candidate_words = candidate.split()
-        if not candidate_words:
-            continue
-        score = phrase_frequency.get(candidate, 0) * 3
-        score += sum(token_frequency.get(word, 0) for word in candidate_words)
-        score += len(candidate_words) * 2
-        if score > best_score:
-            best_phrase = candidate
-            best_score = score
-
-    if best_phrase:
-        candidate = _find_original_phrase(sentence, best_phrase)
-        candidate_words = candidate.split()
-        if len(candidate_words) > 1:
-            has_title_case = any(word[:1].isupper() or word.isupper() for word in candidate_words)
-            if not has_title_case and phrase_frequency.get(best_phrase, 0) <= 1:
-                best_phrase = None
-            else:
-                return candidate if _is_valid_quiz_answer(candidate) else None
-        else:
-            return candidate if _is_valid_quiz_answer(candidate) else None
-
-    fallback_words = [word for word in words if word not in QUIZ_STOPWORDS]
-    if not fallback_words:
-        return None
-    fallback_words.sort(key=lambda word: (token_frequency.get(word, 0), len(word)), reverse=True)
-    candidate = _find_original_phrase(sentence, fallback_words[0])
-    return candidate if _is_valid_quiz_answer(candidate) else None
+    if narrative_verb_hits >= 1 and not has_tech_signal:
+        return True
+    if pronoun_hits >= 2 and not has_tech_signal:
+        return True
+    return False
 
 
-def _sentence_score(sentence: str) -> int:
-    score = len(sentence.split())
-    if re.search(r"\b(is|are|was|were|means|refers?|defined|consists?|includes?|results?|leads?|represents?)\b", sentence, re.IGNORECASE):
-        score += 10
-    if re.search(r"\b(?:important|main|key|primary|central|significant|because|therefore)\b", sentence, re.IGNORECASE):
-        score += 4
-    return score
+def _clean_phrase(text: str) -> str:
+    cleaned = re.sub(r"\s+", " ", text or "").strip(" \t\n\r.,;:!?()[]{}-'\"")
+    cleaned = re.sub(r"^(?:the|a|an)\s+", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+(?:and|or|of|to|in|for|with|on|at|by)$", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
 
 
-def _mask_phrase(sentence: str, phrase: str) -> str:
-    if not phrase:
-        return sentence
-    masked = re.sub(
-        rf"\b{re.escape(phrase)}\b",
-        "_____",
-        sentence,
-        count=1,
-        flags=re.IGNORECASE,
-    )
-    return masked if masked != sentence else sentence.replace(phrase, "_____", 1)
-
-
-def _build_question_prompt(sentence: str, answer: str, kind: str, clue: str = ""):
-    if kind == "definition" and clue:
-        return f"Which term is described by this statement? {clue}"
-    if kind == "definition":
-        return f"Which term is described by this statement? {sentence}"
-    if kind == "topic":
-        return f"What is the main concept discussed here? {sentence}"
-    word_count = len(answer.split())
-    if word_count <= 4 and len(answer) <= 28:
-        return f"Fill in the blank: {_mask_phrase(sentence, answer)}"
-    return f"Which option best matches this idea? {sentence}"
-
-
-def _is_good_distractor(candidate: str, answer: str) -> bool:
-    candidate_norm = candidate.lower()
-    answer_norm = answer.lower()
-    if candidate_norm == answer_norm:
+def _is_valid_term_or_option(text: str) -> bool:
+    """Verify an option or answer is meaningful, not a fragment or banned word."""
+    cleaned = _clean_phrase(text)
+    if not cleaned or len(cleaned) < 2:
         return False
-    if len(candidate_norm) < 3 or len(answer_norm) < 3:
+    lowered = cleaned.lower()
+    if lowered in QUIZ_BANNED_OPTIONS:
         return False
-    candidate_words = set(candidate_norm.split())
-    answer_words = set(answer_norm.split())
-    if candidate_words & answer_words:
+    if lowered.startswith(("this ", "that ", "these ", "those ", "it ", "they ", "which ", "when ", "where ")):
+        return False
+    words = cleaned.split()
+    if len(words) > 12:
+        return False
+    if len(words) == 1:
+        # Allow short acronyms like IP, OSI, TCP, UDP, DNS, LAN, WAN, PAN, MAN, MAC
+        if not (cleaned.isupper() and len(cleaned) >= 2) and len(cleaned) < 4:
+            return False
+        if lowered in QUIZ_STOPWORDS:
+            return False
+    if not re.search(r"[A-Za-z0-9]", cleaned):
         return False
     return True
 
 
-def _quiz_prompt_for(sentence: str, answer: str) -> str:
-    word_count = len(answer.split())
-    if word_count <= 3 and len(answer) <= 24:
-        return f"Fill the blank: {_mask_phrase(sentence, answer)}"
-    return f"Best answer: {sentence}"
+def _infer_category(term: str, context: str = "") -> str:
+    combined = f"{term} {context}".lower()
+    tokens = set(re.findall(r"[a-z0-9]+", combined))
+    term_tokens = set(re.findall(r"[a-z0-9]+", term.lower()))
+
+    for category in ("protocol", "network_type", "device", "security", "addressing", "layer"):
+        if term_tokens & CATEGORY_KEYWORDS[category]:
+            return category
+
+    best_cat = "term"
+    best_hits = 0
+    for category, kw_set in CATEGORY_KEYWORDS.items():
+        hits = len(tokens & kw_set)
+        if hits > best_hits:
+            best_hits = hits
+            best_cat = category
+    return best_cat
 
 
-def _build_distractors(answer: str, answer_pool, term_frequency: Counter):
-    answer_words = answer.lower().split()
-    answer_size = len(answer_words)
+def _compute_tfidf_scores(sentences: list[str]) -> dict[str, float]:
+    """Lightweight pure-Python TF-IDF over sentence tokens."""
+    num_docs = len(sentences)
+    if num_docs == 0:
+        return {}
+
+    tf: Counter = Counter()
+    df: Counter = Counter()
+    for sent in sentences:
+        tokens = [
+            t.lower()
+            for t in re.findall(r"[A-Za-z][A-Za-z0-9\-]*", sent)
+            if len(t) >= 2 and t.lower() not in QUIZ_STOPWORDS
+        ]
+        tf.update(tokens)
+        for unique_t in set(tokens):
+            df[unique_t] += 1
+
+    scores = {}
+    for term, freq in tf.items():
+        idf = math.log((num_docs + 1) / (df[term] + 1)) + 1.0
+        scores[term] = freq * idf
+    return scores
+
+
+def _extract_domain_terms(sentences: list[str]) -> dict[str, list[str]]:
+    """Extract categorized technical terms & concepts from the document."""
+    buckets: dict[str, list[str]] = defaultdict(list)
+    seen_lower: set[str] = set()
+
+    def _add(term: str, context: str):
+        cleaned = _clean_phrase(term)
+        if not _is_valid_term_or_option(cleaned):
+            return
+        if len(cleaned.split()) > 4:
+            return
+        key = cleaned.lower()
+        if key in seen_lower:
+            return
+        seen_lower.add(key)
+        cat = _infer_category(cleaned, context)
+        buckets[cat].append(cleaned)
+        if cat != "term":
+            buckets["term"].append(cleaned)
+
+    for sent in sentences:
+        # Acronyms (e.g. TCP, UDP, DNS, HTTP, HTTPS, IPv4, IPv6, PAN, LAN, MAN, WAN)
+        for acr in re.findall(r"\b[A-Z][A-Za-z0-9]{1,7}\b", sent):
+            if acr.isupper() or re.match(r"^[A-Z]{2,}v\d+$", acr):
+                _add(acr, sent)
+
+        # Subject of definition/action sentences
+        subj_match = re.match(
+            r"^(?:The\s+|An?\s+)?([A-Z][A-Za-z0-9\-]*(?:\s+[A-Za-z0-9\-]+){0,3}?)\s+(?:is|are|means|refers\s+to|defined\s+as|stands\s+for|connects|forwards|routes|provides|encrypts|filters|verifies|translates|operates|uses)\b",
+            sent,
+        )
+        if subj_match:
+            _add(subj_match.group(1), sent)
+
+        # Capitalized multi-word phrases
+        for phrase in re.findall(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})\b", sent):
+            _add(phrase, sent)
+
+    return buckets
+
+
+def _clean_predicate_for_option(text: str) -> str:
+    cleaned = _clean_phrase(text)
+    cleaned = re.sub(r"^(?:used\s+to|designed\s+to|responsible\s+for)\s+", "", cleaned, flags=re.IGNORECASE)
+    if cleaned:
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned
+
+
+def _format_clause_for_prompt(text: str) -> str:
+    cleaned = _clean_phrase(text)
+    if not cleaned:
+        return ""
+    return cleaned[0].lower() + cleaned[1:] if not cleaned[:2].isupper() else cleaned
+
+
+def _build_candidates(sentences: list[str], term_buckets: dict[str, list[str]], tfidf: dict[str, float]):
+    """Generate structured, source-grounded MCQ candidates across Easy, Medium, and Hard."""
     candidates = []
+    predicate_pool: list[str] = []
+    comparison_pool: list[str] = []
 
-    for candidate in answer_pool:
-        if not _is_good_distractor(candidate, answer):
-            continue
-        candidate_size = len(candidate.split())
-        size_penalty = abs(candidate_size - answer_size)
-        frequency_score = term_frequency.get(candidate.lower(), 0)
-        candidates.append((size_penalty, -frequency_score, candidate))
+    # First pass: collect clean predicates & comparative statements for realistic distractors
+    for sent in sentences:
+        def_m = re.match(
+            r"^(?:The\s+|An?\s+)?(?P<subj>[A-Za-z0-9\-]+(?:\s+[A-Za-z0-9\-]+){0,3})\s+(?:is|are|means|refers\s+to|defined\s+as)\s+(?:(?:the|a|an)\s+)?(?P<pred>[^.;:]{12,110}?)(?:[.;]|$)",
+            sent,
+            re.IGNORECASE,
+        )
+        if def_m:
+            pred = _clean_predicate_for_option(def_m.group("pred"))
+            if _is_valid_term_or_option(pred) and 3 <= len(pred.split()) <= 12:
+                predicate_pool.append(pred)
 
-    candidates.sort()
+    # Second pass: build typed question candidates
+    for sent in sentences:
+        sent_score = sum(tfidf.get(w.lower(), 0.0) for w in re.findall(r"[A-Za-z0-9\-]+", sent)) / max(len(sent.split()), 1)
+
+        # 1. Fact-based (Easy): numeric bit/byte/port/layer facts
+        bit_m = re.search(
+            r"\b(?P<subj>IPv[46]|[A-Z][A-Za-z0-9\-]{1,15}(?:\s+address)?)\b[^.]{0,45}?\b(?P<num>\d+)\s*-?\s*(?P<unit>bits?|bytes?|layers?|ports?)\b",
+            sent,
+            re.IGNORECASE,
+        )
+        if bit_m:
+            subj = _clean_phrase(bit_m.group("subj"))
+            num = int(bit_m.group("num"))
+            unit = bit_m.group("unit").lower()
+            unit_norm = unit if unit.endswith("s") else f"{unit}s"
+            answer = f"{num} {unit_norm}"
+            if _is_valid_term_or_option(subj) and num > 0:
+                if "bit" in unit:
+                    alt_nums = [n for n in (8, 16, 32, 64, 128, 256) if n != num][:3]
+                elif "layer" in unit:
+                    alt_nums = [n for n in (3, 4, 5, 7, 8) if n != num][:3]
+                else:
+                    alt_nums = [num * 2, max(1, num // 2), num + 8]
+                distractors = [f"{n} {unit_norm}" for n in alt_nums if n != num][:3]
+                if len(distractors) == 3:
+                    candidates.append({
+                        "question": f"How many {unit_norm} are used in {subj}?",
+                        "options": [answer] + distractors,
+                        "answer": answer,
+                        "difficulty": "Easy",
+                        "category": "addressing",
+                        "source_sentence": sent,
+                        "score": sent_score + 6.0,
+                    })
+
+        # 2. Acronym expansion (Easy)
+        acr_m = re.search(
+            r"\b(?P<acr>[A-Z]{2,6})\s+(?:stands\s+for|is\s+(?:short|an\s+acronym)\s+for)\s+(?P<exp>[A-Za-z][A-Za-z0-9\s\-]{5,60}?)(?:[.,;]|$)",
+            sent,
+        )
+        if acr_m:
+            acr = acr_m.group("acr").strip()
+            exp = _clean_phrase(acr_m.group("exp"))
+            if _is_valid_term_or_option(exp) and 2 <= len(exp.split()) <= 6:
+                cat = _infer_category(acr, sent)
+                candidates.append({
+                    "question": f"What does {acr} stand for?",
+                    "options": [exp],
+                    "answer": exp,
+                    "difficulty": "Easy",
+                    "category": cat,
+                    "distractor_source": "term",
+                    "source_sentence": sent,
+                    "score": sent_score + 5.5,
+                })
+
+        # 3. Definition-based (Easy)
+        def_m = re.match(
+            r"^(?:The\s+|An?\s+)?(?P<subj>[A-Z][A-Za-z0-9\-]*(?:\s+[A-Za-z0-9\-]+){0,3})\s+(?:is|are|means|refers\s+to|defined\s+as)\s+(?:(?:the|a|an)\s+)?(?P<pred>[^.;]{12,110}?)(?:[.;]|$)",
+            sent,
+        )
+        if def_m:
+            subj = _clean_phrase(def_m.group("subj"))
+            pred = _clean_predicate_for_option(def_m.group("pred"))
+            if _is_valid_term_or_option(subj) and _is_valid_term_or_option(pred) and subj.lower() not in pred.lower():
+                cat = _infer_category(subj, sent)
+                cat_label = CATEGORY_LABELS.get(cat, "concept")
+                # Term-as-answer style: "Which protocol is defined as ...?"
+                candidates.append({
+                    "question": f"Which {cat_label} is described as {_format_clause_for_prompt(pred)}?",
+                    "options": [subj],
+                    "answer": subj,
+                    "difficulty": "Easy",
+                    "category": cat,
+                    "distractor_source": "term",
+                    "source_sentence": sent,
+                    "score": sent_score + 5.0,
+                })
+                # Purpose-as-answer style: "What is the primary purpose of DNS?"
+                if 3 <= len(pred.split()) <= 12:
+                    candidates.append({
+                        "question": f"What is the primary purpose of {subj}?",
+                        "options": [pred],
+                        "answer": pred,
+                        "difficulty": "Easy",
+                        "category": cat,
+                        "distractor_source": "predicate",
+                        "source_sentence": sent,
+                        "score": sent_score + 4.5,
+                    })
+
+        # 4. Function-based (Medium): "X connects/forwards/routes/provides/encrypts/filters Y"
+        func_m = re.match(
+            r"^(?:The\s+|An?\s+)?(?P<subj>[A-Z][A-Za-z0-9\-]*(?:\s+[A-Za-z0-9\-]+){0,2})\s+(?P<verb>connects|forwards|routes|provides|encrypts|decrypts|filters|translates|verifies|controls|manages|blocks|delivers|assigns|maps|resolves)\s+(?P<obj>[^.;]{6,95}?)(?:[.;]|$)",
+            sent,
+        )
+        if func_m:
+            subj = _clean_phrase(func_m.group("subj"))
+            verb = func_m.group("verb").lower()
+            obj = _format_clause_for_prompt(func_m.group("obj"))
+            if _is_valid_term_or_option(subj) and len(obj.split()) >= 2:
+                cat = _infer_category(subj, sent)
+                cat_label = CATEGORY_LABELS.get(cat, "component")
+                candidates.append({
+                    "question": f"Which {cat_label} {verb} {obj}?",
+                    "options": [subj],
+                    "answer": subj,
+                    "difficulty": "Medium",
+                    "category": cat,
+                    "distractor_source": "term",
+                    "source_sentence": sent,
+                    "score": sent_score + 5.2,
+                })
+
+        # 5. Comparison-based (Medium): "Unlike X, Y ..." or "X ... whereas Y ..."
+        comp_m = re.search(
+            r"\bUnlike\s+(?P<x>[A-Z][A-Za-z0-9\-]{1,18})\s*,\s*(?P<y>[A-Z][A-Za-z0-9\-]{1,18})\s+(?P<diff>[^.;]{10,95}?)(?:[.;]|$)",
+            sent,
+        )
+        if not comp_m:
+            comp_m = re.search(
+                r"\b(?P<y>[A-Z][A-Za-z0-9\-]{1,18})\s+(?P<diff>[^,;]{8,75}?)\s*,?\s*whereas\s+(?P<x>[A-Z][A-Za-z0-9\-]{1,18})\b",
+                sent,
+            )
+        if comp_m:
+            x_term = _clean_phrase(comp_m.group("x"))
+            y_term = _clean_phrase(comp_m.group("y"))
+            diff_text = _clean_predicate_for_option(comp_m.group("diff"))
+            if _is_valid_term_or_option(x_term) and _is_valid_term_or_option(y_term) and 3 <= len(diff_text.split()) <= 12:
+                ans = f"{y_term} {diff_text[0].lower() + diff_text[1:]}"
+                comparison_pool.append(ans)
+                candidates.append({
+                    "question": f"What is a key difference between {x_term} and {y_term}?",
+                    "options": [ans],
+                    "answer": ans,
+                    "difficulty": "Medium",
+                    "category": _infer_category(y_term, sent),
+                    "distractor_source": "comparison",
+                    "source_sentence": sent,
+                    "score": sent_score + 5.4,
+                })
+
+        # 6. Application / Scenario / Reasoning (Hard)
+        hard_m = re.search(
+            r"\b(?P<subj>[A-Z][A-Za-z0-9\-]*(?:\s+[A-Za-z0-9\-]+){0,2})\s+(?:is\s+used\s+to|prevents|protects\s+against|ensures|guarantees|helps\s+to)\s+(?P<goal>[^.;]{10,95}?)(?:[.;]|$)",
+            sent,
+        )
+        if hard_m:
+            subj = _clean_phrase(hard_m.group("subj"))
+            goal = _format_clause_for_prompt(hard_m.group("goal"))
+            if _is_valid_term_or_option(subj) and len(goal.split()) >= 3:
+                cat = _infer_category(subj, sent)
+                cat_label = CATEGORY_LABELS.get(cat, "mechanism")
+                candidates.append({
+                    "question": f"In a network scenario requiring {goal}, which {cat_label} is most appropriate?",
+                    "options": [subj],
+                    "answer": subj,
+                    "difficulty": "Hard",
+                    "category": cat,
+                    "distractor_source": "term",
+                    "source_sentence": sent,
+                    "score": sent_score + 5.0,
+                })
+
+    return candidates, predicate_pool, comparison_pool
+
+
+def _select_distractors(
+    candidate: dict,
+    term_buckets: dict[str, list[str]],
+    predicate_pool: list[str],
+    comparison_pool: list[str],
+) -> list[str]:
+    """Select 3 plausible, distinct distractors from the same PDF without generic junk."""
+    if len(candidate.get("options", [])) == 4:
+        return candidate["options"][1:]
+
+    answer = candidate["answer"]
+    answer_lower = answer.lower()
+    answer_words = set(re.findall(r"[a-z0-9]+", answer_lower))
+    source_type = candidate.get("distractor_source", "term")
+
+    if source_type == "predicate":
+        pool = predicate_pool
+    elif source_type == "comparison":
+        pool = comparison_pool + predicate_pool
+    else:
+        cat = candidate.get("category", "term")
+        same_cat = term_buckets.get(cat, [])
+        general_terms = term_buckets.get("term", [])
+        # Prefer same semantic category first, then other domain terms from the same PDF
+        pool = same_cat + [t for t in general_terms if t not in same_cat]
+
     distractors = []
-    for _, __, candidate in candidates:
-        if candidate not in distractors:
-            distractors.append(candidate)
+    seen = {answer_lower}
+    for item in pool:
+        cleaned = _clean_phrase(item) if source_type == "term" else item.strip()
+        if not _is_valid_term_or_option(cleaned):
+            continue
+        item_lower = cleaned.lower()
+        if item_lower in seen:
+            continue
+        # Avoid ambiguous substring/overlap with the correct answer
+        if item_lower in answer_lower or answer_lower in item_lower:
+            continue
+        item_words = set(re.findall(r"[a-z0-9]+", item_lower))
+        if source_type == "term" and answer_words and item_words == answer_words:
+            continue
+        seen.add(item_lower)
+        distractors.append(cleaned)
         if len(distractors) == 3:
             break
-
-    if len(distractors) < 3:
-        for fallback in QUIZ_GENERIC_CHOICES:
-            if fallback not in distractors and _is_good_distractor(fallback, answer):
-                distractors.append(fallback)
-            if len(distractors) == 3:
-                break
 
     return distractors
 
 
-def _build_quiz_questions_nlp_fallback(text: str, limit: int = 50):
-    normalized = _normalize_quiz_text(_quiz_content_text(text))
-    if not normalized:
-        return []
+def _validate_mcq_item(item: dict, source_text_lower: str, rejection_counter: Counter | None = None) -> bool:
+    """Strictly validate question grammar, 4 unique options, and PDF-supported answer."""
+    question = (item.get("question") or "").strip()
+    answer = (item.get("answer") or "").strip()
+    options = item.get("options") or []
 
-    sentences = _split_quiz_sentences(normalized)
-    tokens = _quiz_words(normalized)
-    if not sentences or not tokens:
-        return []
+    if not question or len(question.split()) < 5 or not question.endswith(("?", ":")):
+        if rejection_counter is not None:
+            rejection_counter["Incomplete question"] += 1
+        return False
+    if not answer or not _is_valid_term_or_option(answer):
+        if rejection_counter is not None:
+            rejection_counter["Invalid answer"] += 1
+        return False
+    if len(options) != 4:
+        if rejection_counter is not None:
+            rejection_counter["Invalid or unrelated distractors"] += 1
+        return False
 
-    frequency = Counter(tokens)
-    phrase_frequency = Counter()
-    for sentence in sentences:
-        phrase_frequency.update(_phrase_candidates_for_sentence(sentence))
+    norm_opts = [o.strip().lower() for o in options if o and o.strip()]
+    if len(norm_opts) != 4 or len(set(norm_opts)) != 4:
+        if rejection_counter is not None:
+            rejection_counter["Invalid or unrelated distractors"] += 1
+        return False
+    if answer not in options:
+        if rejection_counter is not None:
+            rejection_counter["Invalid answer"] += 1
+        return False
+    if any(not _is_valid_term_or_option(o) for o in options):
+        if rejection_counter is not None:
+            rejection_counter["Invalid or unrelated distractors"] += 1
+        return False
 
-    candidate_rows = []
-    for sentence in sentences:
-        if _is_meta_quiz_sentence(sentence):
-            continue
+    # Confirm answer is grounded in source text
+    ans_tokens = [t for t in re.findall(r"[a-z0-9]+", answer.lower()) if t not in QUIZ_STOPWORDS]
+    if ans_tokens and not all(tok in source_text_lower for tok in ans_tokens[:3]):
+        if rejection_counter is not None:
+            rejection_counter["Invalid answer"] += 1
+        return False
 
-        subject_text, predicate_text = _extract_definition_pair(sentence)
-        if subject_text and predicate_text:
-            subject_bonus = 8 if any(part[:1].isupper() or part.isupper() for part in subject_text.split()) else 0
-            candidate_rows.append({
-                "sentence": sentence,
-                "answer": subject_text,
-                "question": _build_question_prompt(sentence, subject_text, "definition", clue=predicate_text),
-                "kind": "definition",
-                "score": _sentence_score(sentence) + (len(subject_text.split()) * 5) + min(len(predicate_text.split()), 6) + subject_bonus,
-            })
-            continue
+    return True
 
-        answer_text = _extract_salient_phrase(sentence, phrase_frequency, frequency)
-        if not answer_text:
-            continue
 
-        answer_bonus = 8 if any(part[:1].isupper() or part.isupper() for part in answer_text.split()) else 0
-        if len(answer_text.split()) == 1 and answer_text.lower() == answer_text:
-            answer_bonus -= 3
+def _generate_nlp_with_stats(text: str, limit: int = QUIZ_DEFAULT_LIMIT, difficulty: str = "mixed"):
+    """Lightweight deterministic NLP MCQ generator returning (questions, rejection_counter)."""
+    rejection_counter: Counter = Counter()
+    sentences = _split_clean_sentences(text)
+    if not sentences:
+        rejection_counter["Insufficient context"] += 1
+        return [], rejection_counter
 
-        candidate_rows.append({
-            "sentence": sentence,
-            "answer": answer_text,
-            "question": _build_question_prompt(sentence, answer_text, "topic"),
-            "kind": "topic",
-            "score": _sentence_score(sentence) + (len(answer_text.split()) * 5) + answer_bonus,
-        })
+    term_buckets = _extract_domain_terms(sentences)
+    tfidf = _compute_tfidf_scores(sentences)
+    candidates, predicate_pool, comparison_pool = _build_candidates(sentences, term_buckets, tfidf)
+    if not candidates:
+        rejection_counter["Insufficient context"] += 1
+        return [], rejection_counter
 
-    candidate_rows.sort(key=lambda row: row["score"], reverse=True)
+    target_diff = (difficulty or "mixed").strip().title()
+    if target_diff in {"Easy", "Medium", "Hard"}:
+        candidates = [c for c in candidates if c["difficulty"] == target_diff]
+        candidates.sort(key=lambda c: c["score"], reverse=True)
+        if not candidates:
+            rejection_counter["Insufficient context"] += 1
+            return [], rejection_counter
+    else:
+        by_diff = {"Easy": [], "Medium": [], "Hard": []}
+        for c in candidates:
+            by_diff.get(c["difficulty"], by_diff["Medium"]).append(c)
+        for bucket in by_diff.values():
+            bucket.sort(key=lambda c: c["score"], reverse=True)
+        ordered = []
+        max_len = max((len(b) for b in by_diff.values()), default=0)
+        for i in range(max_len):
+            for d_name in ("Easy", "Medium", "Hard"):
+                if i < len(by_diff[d_name]):
+                    ordered.append(by_diff[d_name][i])
+        candidates = ordered
+
+    source_text_lower = text.lower()
+
+    # For very short 1-2 sentence educational inputs, allow non-answer content nouns from the text as distractors
+    if len(sentences) <= 2 and len(term_buckets.get("term", [])) < 4:
+        for tok in re.findall(r"\b[A-Za-z][A-Za-z\-]{3,}\b", text):
+            cleaned_tok = _clean_phrase(tok)
+            if _is_valid_term_or_option(cleaned_tok) and cleaned_tok.lower() not in {t.lower() for t in term_buckets["term"]}:
+                term_buckets["term"].append(cleaned_tok)
 
     questions = []
+    used_questions = set()
     used_answers = set()
-    answer_pool = [row["answer"] for row in candidate_rows]
+    used_sentences = set()
 
-    for row in candidate_rows:
-        answer_text = row["answer"]
-        answer_key = answer_text.lower()
-        if answer_key in used_answers:
-            continue
+    for pass_num in (1, 2):
+        for cand in candidates:
+            src_sent = cand.get("source_sentence", "")
+            if pass_num == 1 and src_sent in used_sentences:
+                continue
 
-        distractors = _build_distractors(answer_text, answer_pool, frequency)
-        options = [answer_text] + distractors
-        options = list(dict.fromkeys(options))
-        if len(options) < 4:
-            continue
+            q_key = re.sub(r"\W+", " ", cand["question"].lower()).strip()
+            a_key = cand["answer"].lower().strip()
+            if q_key in used_questions:
+                rejection_counter["Duplicate question"] += 1
+                continue
+            if a_key in used_answers:
+                rejection_counter["Duplicate question"] += 1
+                continue
 
-        random.shuffle(options)
-        questions.append({
-            "question": row["question"],
-            "options": options,
-            "answer": answer_text,
-        })
-        used_answers.add(answer_key)
+            distractors = _select_distractors(cand, term_buckets, predicate_pool, comparison_pool)
+            if len(distractors) < 3:
+                rejection_counter["Invalid or unrelated distractors"] += 1
+                continue
 
-        if len(questions) >= limit:
-            break
+            options = [cand["answer"]] + distractors
+            random.shuffle(options)
 
-    if questions:
-        return questions
+            item = {
+                "question": cand["question"],
+                "options": options,
+                "answer": cand["answer"],
+                "difficulty": cand["difficulty"],
+                "explanation": src_sent,
+            }
+            if not _validate_mcq_item(item, source_text_lower, rejection_counter=rejection_counter):
+                continue
 
-    unique_terms = []
-    for term, _ in frequency.most_common():
-        if term not in unique_terms:
-            unique_terms.append(term)
+            questions.append(item)
+            used_questions.add(q_key)
+            used_answers.add(a_key)
+            used_sentences.add(src_sent)
+            if len(questions) >= limit:
+                return questions, rejection_counter
 
-    for term in unique_terms:
-        sentence = next((s for s in sentences if re.search(rf"\b{re.escape(term)}\b", s, re.IGNORECASE)), None)
-        if not sentence:
-            continue
-        distractors = _build_distractors(term, unique_terms, frequency)
-        options = [term] + distractors
-        options = list(dict.fromkeys(options))
-        if len(options) < 4:
-            continue
-        random.shuffle(options)
-        questions.append({
-            "question": _quiz_prompt_for(sentence, term),
-            "options": options,
-            "answer": term,
-        })
-        if len(questions) >= limit:
-            break
+    return questions, rejection_counter
 
+
+def _build_quiz_questions_nlp_fallback(text: str, limit: int = QUIZ_DEFAULT_LIMIT, difficulty: str = "mixed"):
+    """Lightweight deterministic NLP MCQ generator with strict validation."""
+    questions, _ = _generate_nlp_with_stats(text, limit=limit, difficulty=difficulty)
     return questions
 
 
-def sanitize_quiz_questions(questions):
-    """Normalize and validate MCQ items so every question has 4 clean options."""
+def sanitize_quiz_questions(questions, rejection_counter: Counter | None = None):
+    """Strictly validate MCQ items: require 4 unique options and an answer present in options."""
     sanitized = []
-    fallback_choices = ["Concept", "Method", "Process", "Principle", "Feature", "System"]
+    seen_questions = set()
 
     for item in questions or []:
         if not isinstance(item, dict):
+            if rejection_counter is not None:
+                rejection_counter["Incomplete question"] += 1
             continue
         question = re.sub(r"\s+", " ", str(item.get("question") or "")).strip()
         answer = re.sub(r"\s+", " ", str(item.get("answer") or "")).strip()
-        if not question or not answer:
+        if not question or not answer or not re.search(r"[A-Za-z0-9]", question):
+            if rejection_counter is not None:
+                rejection_counter["Incomplete question" if not question else "Invalid answer"] += 1
+            continue
+
+        q_key = question.lower()
+        if q_key in seen_questions:
+            if rejection_counter is not None:
+                rejection_counter["Duplicate question"] += 1
             continue
 
         options = []
+        seen_opts = set()
         for option in item.get("options") or []:
             cleaned = re.sub(r"\s+", " ", str(option or "")).strip()
-            if cleaned and cleaned.lower() not in {value.lower() for value in options}:
+            if cleaned and cleaned.lower() not in seen_opts:
                 options.append(cleaned)
+                seen_opts.add(cleaned.lower())
 
-        if answer not in options:
-            if len(options) >= 4:
-                options[0] = answer
-            else:
-                options.append(answer)
-
-        for fallback in fallback_choices:
-            if len(options) >= 4:
-                break
-            if fallback.lower() not in {value.lower() for value in options}:
-                options.append(fallback)
-
-        if len(options) > 4:
-            options = [answer] + [option for option in options if option != answer][:3]
         if len(options) != 4:
+            if rejection_counter is not None:
+                rejection_counter["Invalid or unrelated distractors"] += 1
+            continue
+        if answer not in options:
+            if rejection_counter is not None:
+                rejection_counter["Invalid answer"] += 1
             continue
 
-        if not re.search(r"[A-Za-z0-9]", question):
-            continue
+        seen_questions.add(q_key)
+        diff = str(item.get("difficulty") or "Medium").strip().title()
+        if diff not in {"Easy", "Medium", "Hard"}:
+            diff = "Medium"
+
         sanitized.append({
             "question": question,
             "options": options,
             "answer": answer,
             "explanation": re.sub(r"\s+", " ", str(item.get("explanation") or "")).strip(),
-            "difficulty": (str(item.get("difficulty") or "Medium").strip().title()
-                           if str(item.get("difficulty") or "Medium").strip().title() in {"Easy", "Medium", "Hard"}
-                           else "Medium"),
+            "difficulty": diff,
         })
     return sanitized
 
 
-def build_quiz_questions(text: str, limit: int = 10):
-    """Build sanitized MCQ questions using Answer Key / Groq / NLP fallback."""
-    questions = build_smart_quiz(text, fallback_builder_fn=_build_quiz_questions_nlp_fallback, limit=limit)
-    return sanitize_quiz_questions(questions)
+def clamp_question_limit(raw_limit) -> int:
+    """Enforce server-side question count limit (default 5, max 10)."""
+    try:
+        parsed = int(raw_limit)
+    except (TypeError, ValueError):
+        return QUIZ_DEFAULT_LIMIT
+    return max(1, min(QUIZ_MAX_LIMIT, parsed))
+
+
+def compute_quality_status(requested_count: int, valid_count: int, rejected_count: int) -> tuple[str, str]:
+    """Calculate content quality status from actual validation results."""
+    if valid_count <= 0:
+        return (
+            "INSUFFICIENT CONTENT",
+            "No reliable questions could be generated. The document needs more definitions, factual information, explanations, or comparisons.",
+        )
+    if valid_count < requested_count:
+        return (
+            "LIMITED CONTENT",
+            f"Generated {valid_count} of {requested_count} requested questions. The document contains limited suitable educational information for additional validated questions.",
+        )
+    if rejected_count > valid_count * 2 and valid_count < 4:
+        return (
+            "LIMITED CONTENT",
+            f"Generated {valid_count} validated questions, though several candidate sentences were rejected due to limited context or distractors.",
+        )
+    return (
+        "GOOD CONTENT",
+        f"All {valid_count} generated questions passed strict answer and distractor validation against the source document.",
+    )
+
+
+def build_generation_summary(
+    requested_count: int,
+    valid_count: int,
+    rejected_count: int,
+    processing_time_ms: float,
+    difficulty: str = "Mixed",
+    method: str = "Local NLP",
+    rejection_reasons: dict[str, int] | None = None,
+) -> dict:
+    """Build a structured generation summary with quality status and rejection breakdown."""
+    status, message = compute_quality_status(requested_count, valid_count, rejected_count)
+    norm_diff = (difficulty or "Mixed").strip().title()
+    if norm_diff not in {"Easy", "Medium", "Hard", "Mixed"}:
+        norm_diff = "Mixed"
+
+    return {
+        "requested_count": requested_count,
+        "valid_count": valid_count,
+        "rejected_count": rejected_count,
+        "processing_time_ms": round(processing_time_ms, 1),
+        "difficulty": norm_diff,
+        "generation_method": method,
+        "quality_status": status,
+        "quality_message": message,
+        "rejection_reasons": dict(rejection_reasons or {}),
+    }
+
+
+def build_quiz_with_summary(text: str, limit: int = QUIZ_DEFAULT_LIMIT, difficulty: str = "mixed") -> dict:
+    """Generate validated MCQs and return both the questions and a generation summary."""
+    t0 = time.perf_counter()
+    clamped_limit = clamp_question_limit(limit)
+    norm_diff = (difficulty or "mixed").strip().title()
+    if norm_diff not in {"Easy", "Medium", "Hard", "Mixed"}:
+        norm_diff = "Mixed"
+
+    rejection_counter: Counter = Counter()
+    generation_method = "Local NLP"
+
+    def _tracked_fallback(src_text: str, limit: int = clamped_limit, difficulty: str = norm_diff):
+        qs, reasons = _generate_nlp_with_stats(src_text, limit=limit, difficulty=difficulty)
+        rejection_counter.update(reasons)
+        return qs
+
+    raw_questions = build_smart_quiz(
+        text,
+        fallback_builder_fn=_tracked_fallback,
+        limit=clamped_limit,
+        difficulty=norm_diff,
+    )
+    sanitized = sanitize_quiz_questions(raw_questions, rejection_counter=rejection_counter)[:clamped_limit]
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    rejected_total = sum(rejection_counter.values())
+
+    summary = build_generation_summary(
+        requested_count=clamped_limit,
+        valid_count=len(sanitized),
+        rejected_count=rejected_total,
+        processing_time_ms=elapsed_ms,
+        difficulty=norm_diff,
+        method=generation_method,
+        rejection_reasons=rejection_counter,
+    )
+    return {
+        "questions": sanitized,
+        "summary": summary,
+    }
+
+
+def build_quiz_questions(text: str, limit: int = QUIZ_DEFAULT_LIMIT, difficulty: str = "mixed"):
+    """Build and strictly validate MCQ questions from extracted source text."""
+    return build_quiz_with_summary(text, limit=limit, difficulty=difficulty)["questions"]
 
 
 def fetch_quiz_attempts(user_id: int, limit: int = 10):

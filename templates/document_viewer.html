@@ -2,6 +2,7 @@
 {% block title %}{{ title }} — Document Viewer{% endblock %}
 
 {% block extra_css %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css" />
 <style>
   body { background: #edf3f7; }
   #mainNav,
@@ -9,288 +10,574 @@
   .navbar,
   footer { display: none !important; }
   body.dashboard-nav-motion { padding-top: 0 !important; }
+
   .document-viewer-shell {
     position: fixed;
     inset: 0;
     z-index: 2000;
-    min-height: 100vh;
+    min-height: 75vh;
     height: 100vh;
     padding: 10px 12px 12px !important;
     background: #edf3f7;
     display: flex;
     flex-direction: column;
   }
+
   .document-toolbar {
     position: relative;
-    top: 0;
-    z-index: 20;
-    min-height: 58px;
+    z-index: 30;
+    min-height: 54px;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.65rem;
-    padding: 0.55rem 0.75rem;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    padding: 0.45rem 0.75rem;
     background: rgba(255, 255, 255, 0.96);
     border: 1px solid #dbe5eb;
-    border-radius: 14px;
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    border-radius: 12px;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.07);
   }
+
+  .toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
   .document-title {
     min-width: 0;
-    max-width: 280px;
+    max-width: 260px;
   }
   .document-title strong,
   .document-title span {
     display: block;
+    line-height: 1.25;
   }
-  .document-workspace {
-    flex: 1;
-    min-height: 0;
-    margin-top: 0.75rem;
+
+  .viewer-type-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 0.22rem 0.5rem;
+    border-radius: 6px;
+    background: #e0f2fe;
+    color: #0369a1;
+  }
+
+  .viewer-icon-btn {
+    min-width: 34px;
+    height: 34px;
+    padding: 0 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.3rem;
     border: 1px solid #dbe5eb;
-    border-radius: 14px;
-    background: #dfe7ed;
+    border-radius: 8px;
+    background: #fff;
+    color: #334155;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .viewer-icon-btn:hover {
+    background: #effafa;
+    border-color: #99f6e4;
+    color: #0d9488;
+  }
+  .viewer-icon-btn.is-active {
+    background: #0d9488;
+    border-color: #0d9488;
+    color: #fff;
+  }
+
+  .pdf-page-input {
+    width: 54px;
+    height: 32px;
+    text-align: center;
+    font-size: 0.82rem;
+    font-weight: 600;
+    padding: 0 0.25rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+  }
+
+  .document-search {
+    width: 175px;
+    height: 34px;
+    font-size: 0.82rem;
+  }
+
+  .document-workspace {
+    position: relative;
+    flex: 1;
+    min-height: 70vh;
+    margin-top: 0.65rem;
+    border: 1px solid #dbe5eb;
+    border-radius: 12px;
+    background: #dce5ec;
     overflow: auto;
     overscroll-behavior: contain;
+    scroll-behavior: smooth;
   }
+
+  .viewer-loading-overlay {
+    position: sticky;
+    top: 16px;
+    z-index: 25;
+    width: fit-content;
+    margin: 12px auto 0;
+    padding: 0.45rem 0.9rem;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.86);
+    color: #f8fafc;
+    font-size: 0.8rem;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  }
+
+  /* ── PDF Multi-page High-DPI Layout ──────────────────────────────────── */
+  .pdf-pages-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    padding: 20px 16px 36px;
+  }
+
+  .pdf-page-slot {
+    position: relative;
+    background: #fff;
+    border-radius: 4px;
+    box-shadow: 0 8px 26px rgba(15, 23, 42, 0.16);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .pdf-page-slot canvas {
+    display: block;
+  }
+
+  .pdf-page-slot .textLayer {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    opacity: 0.25;
+    line-height: 1;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .pdf-page-slot.pdf-search-match {
+    box-shadow: 0 0 0 3px #f59e0b, 0 12px 30px rgba(15, 23, 42, 0.22);
+  }
+
+  /* ── Document Pages (Word / Text / Office) ───────────────────────────── */
   .document-page {
-    width: min(820px, calc(100% - 32px));
-    min-height: 420px;
-    margin: 24px auto;
-    padding: 48px 58px;
+    width: min(920px, calc(100% - 28px));
+    min-height: 68vh;
+    margin: 20px auto;
+    padding: 40px 48px;
     background: #fff;
     color: #172033;
-    border-radius: 4px;
-    box-shadow: 0 10px 35px rgba(15, 23, 42, 0.16);
+    border-radius: 6px;
+    box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
     transform-origin: top center;
   }
+
+  /* Word (.docx) */
+  .word-document {
+    font-family: "Segoe UI", Calibri, Georgia, serif;
+    font-size: 11.5pt;
+    line-height: 1.65;
+  }
+  .docx-heading { margin: 1.1em 0 0.45em; font-weight: 700; color: #0f172a; line-height: 1.28; }
+  .docx-title { font-size: 1.85em; margin-top: 0; }
+  .docx-subtitle { font-size: 1.15em; color: #64748b; margin-bottom: 1em; }
+  .docx-h1 { font-size: 1.55em; }
+  .docx-h2 { font-size: 1.3em; }
+  .docx-h3 { font-size: 1.12em; }
+  .docx-paragraph { margin: 0 0 0.75em; min-height: 1em; }
+  .docx-list { margin: 0.4em 0 0.9em 1.4em; padding-left: 0.4em; }
+  .docx-list li { margin-bottom: 0.35em; }
+  .docx-table-wrap { overflow-x: auto; margin: 1em 0; }
+  .docx-table { width: 100%; border-collapse: collapse; }
+  .docx-table td, .docx-table th { border: 1px solid #cbd5e1; padding: 8px 10px; vertical-align: top; }
+  .docx-table th { background: #f1f5f9; font-weight: 700; }
+  .docx-embedded-img { max-width: 100%; height: auto; display: block; margin: 0.75em auto; border-radius: 4px; }
+
+  /* PowerPoint (.pptx) */
   #sectionContainer.ppt-page {
-    width: min(1280px, calc(100% - 24px));
-    min-height: 420px;
-    padding: 0;
+    width: calc(100% - 24px);
+    max-width: 1420px;
+    min-height: 70vh;
+    padding: 12px 0;
     margin: 0 auto;
     background: transparent;
     border: 0;
     box-shadow: none;
-    overflow: visible;
   }
-  #sectionContainer.excel-page {
-    width: calc(100% - 24px);
-    max-width: none;
-    min-height: 420px;
-    padding: 18px;
+  .ppt-shell {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
   }
-  #pdfCanvas {
-    display: block;
-    max-width: 100%;
-    height: auto;
-    margin: 0 auto;
-  }
-  .text-document {
-    white-space: pre-wrap;
-    font-family: Inter, monospace;
-    line-height: 1.75;
-  }
-  .word-document {
-    min-height: 330px;
-    font-family: "Times New Roman", Georgia, serif;
-    font-size: 12pt;
-    line-height: 1.55;
-  }
-  .docx-paragraph {
-    margin: 0 0 0.75em;
-    min-height: 1em;
-  }
-  .docx-table {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 1em 0;
-  }
-  .docx-table td,
-  .docx-table th {
+  .ppt-thumb-rail {
+    width: 150px;
+    max-height: calc(100vh - 130px);
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 6px;
+    background: rgba(255, 255, 255, 0.78);
     border: 1px solid #cbd5e1;
-    padding: 8px 10px;
-    vertical-align: top;
+    border-radius: 10px;
+    flex-shrink: 0;
   }
-  .ppt-viewer {
+  .ppt-thumb-btn {
     width: 100%;
-    position: relative;
+    text-align: left;
+    padding: 8px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    color: #334155;
+    font-size: 0.75rem;
+    cursor: pointer;
   }
+  .ppt-thumb-btn.is-active {
+    border-color: #0d9488;
+    background: #ccfbf1;
+    color: #115e59;
+    font-weight: 700;
+  }
+  .ppt-stage {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  .ppt-viewer { width: 100%; position: relative; }
   .ppt-slide {
     position: relative;
     width: 100%;
-    max-width: 1280px;
+    max-width: 1220px;
     margin: 0 auto;
     aspect-ratio: 16 / 9;
     overflow: hidden;
     background: var(--ppt-background, #ffffff);
-    border: 0;
-    box-shadow: none;
+    border-radius: 6px;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
   }
   .ppt-text {
     position: absolute;
-    overflow: visible;
     box-sizing: border-box;
-    display: block;
     padding: 0.6%;
     font-size: clamp(10px, 1.15vw, 18px);
-    line-height: 1.15;
-    color: inherit;
+    line-height: 1.2;
     white-space: normal;
     overflow-wrap: break-word;
     z-index: 5;
   }
-  .ppt-paragraph {
-    margin: 0;
-    line-height: 1.25;
+  .ppt-paragraph { margin: 0; line-height: 1.25; }
+  .ppt-image { position: absolute; object-fit: contain; }
+  .ppt-rendered-slide { width: 100%; max-width: 1220px; margin: 0 auto; line-height: 0; }
+  .ppt-rendered-slide img { width: 100%; height: auto; display: block; object-fit: contain; border-radius: 6px; }
+
+  /* Excel (.xlsx) */
+  #sectionContainer.excel-page {
+    width: calc(100% - 24px);
+    max-width: none;
+    min-height: 70vh;
+    padding: 14px 16px;
   }
-  .ppt-image {
-    position: absolute;
-    object-fit: contain;
+  .excel-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e2e8f0;
   }
-  .ppt-rendered-slide {
-    width: 100%;
-    max-width: 1280px;
-    margin: 0 auto;
-    line-height: 0;
+  .excel-tab-btn {
+    padding: 5px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #f8fafc;
+    color: #334155;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
   }
-  .ppt-rendered-slide img {
-    width: 100%;
-    height: auto;
-    display: block;
-    object-fit: contain;
-    background: transparent;
+  .excel-tab-btn.is-active {
+    background: #0d9488;
+    border-color: #0d9488;
+    color: #fff;
   }
-  .excel-sheet {
-    overflow: auto;
-    max-width: 100%;
-  }
-  .excel-viewer {
-    width: 100%;
-    min-height: 300px;
-  }
+  .excel-sheet { overflow: auto; max-width: 100%; max-height: calc(100vh - 210px); }
+  .excel-viewer { width: 100%; min-height: 360px; }
   .excel-table {
     width: max-content;
     min-width: 100%;
     border-collapse: separate;
     border-spacing: 0;
     background: #fff;
-    font-size: 12px;
+    font-size: 12.5px;
   }
-  .excel-table th,
-  .excel-table td {
-    min-width: 92px;
-    max-width: 260px;
+  .excel-table th, .excel-table td {
+    min-width: 96px;
+    max-width: 280px;
     height: 28px;
     padding: 5px 8px;
     border-right: 1px solid #dbe3ea;
     border-bottom: 1px solid #dbe3ea;
     white-space: nowrap;
   }
-  .excel-column-header,
-  .excel-row-header,
-  .excel-corner {
+  .excel-column-header, .excel-row-header, .excel-corner {
     position: sticky;
     z-index: 3;
     background: #e9eff5;
-    color: #64748b;
+    color: #475569;
     text-align: center;
     font-weight: 700;
   }
-  .excel-column-header {
-    top: 0;
+  .excel-column-header { top: 0; }
+  .excel-row-header { left: 0; }
+  .excel-corner { left: 0; top: 0; z-index: 4; }
+  .excel-empty { text-align: center; color: #94a3b8; padding: 4rem 1rem; }
+
+  /* Text (.txt) */
+  .text-viewer-grid {
+    display: flex;
+    font-family: "JetBrains Mono", Consolas, Monaco, monospace;
+    font-size: 14px;
+    line-height: 1.7;
   }
-  .excel-row-header {
-    left: 0;
-  }
-  .excel-corner {
-    left: 0;
-    top: 0;
-  }
-  .excel-empty {
-    text-align: center;
+  .text-line-numbers {
+    user-select: none;
+    text-align: right;
+    padding-right: 14px;
+    margin-right: 14px;
+    border-right: 1px solid #e2e8f0;
     color: #94a3b8;
-    padding: 4rem 1rem;
+    flex-shrink: 0;
   }
-  .document-search {
-    width: 190px;
+  .text-document {
+    flex: 1;
+    min-width: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 0;
   }
+  .text-document.no-wrap {
+    white-space: pre;
+    overflow-x: auto;
+  }
+
+  /* Image Viewer */
+  .image-stage {
+    min-height: 70vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  #viewerImage {
+    max-width: 100%;
+    max-height: calc(100vh - 150px);
+    object-fit: contain;
+    border-radius: 6px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+    transition: transform 0.2s ease;
+  }
+
   .search-highlight {
     color: #5f3700;
-    background: linear-gradient(180deg, transparent 8%, #ffe66d 8%, #ffd43b 92%, transparent 92%);
+    background: #fde047;
     border-radius: 3px;
-    box-shadow: 0 0 10px rgba(255, 196, 0, 0.75), 0 0 3px #fff inset;
+    padding: 0 2px;
     font-weight: 700;
   }
-  .pdf-search-match,
-  .pdf-search-match #pdfCanvas {
-    box-shadow: 0 0 0 3px #ffd43b, 0 10px 35px rgba(15, 23, 42, 0.16), 0 0 18px rgba(255, 196, 0, 0.7);
+
+  .search-highlight.is-active-match {
+    background: #fb923c;
+    color: #fff;
+    box-shadow: 0 0 0 2px #ea580c;
   }
-  .search-status {
-    max-width: 180px;
+
+  .pdf-page-slot .textLayer mark.search-highlight {
+    background: rgba(250, 204, 21, 0.55);
+    color: transparent;
+    padding: 0;
+    margin: 0;
+    border-radius: 2px;
+    box-shadow: none;
+    font-weight: inherit;
   }
-  .viewer-icon-btn {
-    width: 38px;
-    height: 38px;
-    border: 1px solid #dbe5eb;
-    border-radius: 9px;
+
+  .pdf-page-slot .textLayer mark.search-highlight.is-active-match {
+    background: rgba(249, 115, 22, 0.72);
+    box-shadow: 0 0 0 1.5px #ea580c;
+  }
+
+  .viewer-search-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 2px 4px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
     background: #fff;
-    color: #334155;
   }
-  .viewer-icon-btn:hover {
-    background: #effafa;
-    color: #0d9488;
-  }
-  [data-bs-theme="dark"] body { background: #0b1220; }
-  [data-bs-theme="dark"] .document-toolbar,
-  [data-bs-theme="dark"] .viewer-icon-btn { background: #151f30; border-color: #2a374d; color: #e5edf5; }
-  [data-bs-theme="dark"] .document-workspace { background: #111827; border-color: #2a374d; }
-  [data-bs-theme="dark"] #sectionContainer.ppt-page,
-  [data-bs-theme="dark"] #sectionContainer.ppt-page .document-page {
-    background: transparent;
+
+  .viewer-search-wrap .document-search {
     border: 0;
     box-shadow: none;
+    width: 145px;
+    height: 28px;
+    padding: 0 0.35rem;
+    background: transparent;
+  }
+
+  .search-counter {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #64748b;
+    padding: 0 0.25rem;
+    white-space: nowrap;
+  }
+
+  [data-bs-theme="dark"] .viewer-search-wrap {
+    background: #0f172a;
+    border-color: #334155;
+  }
+  [data-bs-theme="dark"] .viewer-search-wrap .document-search {
+    color: #f8fafc;
+  }
+
+  [data-bs-theme="dark"] body,
+  [data-bs-theme="dark"] .document-viewer-shell { background: #0b1220; }
+  [data-bs-theme="dark"] .document-toolbar,
+  [data-bs-theme="dark"] .viewer-icon-btn,
+  [data-bs-theme="dark"] .ppt-thumb-rail { background: #151f30; border-color: #2a374d; color: #e5edf5; }
+  [data-bs-theme="dark"] .ppt-thumb-btn { background: #1e293b; border-color: #334155; color: #e2e8f0; }
+  [data-bs-theme="dark"] .document-workspace { background: #111827; border-color: #2a374d; }
+  [data-bs-theme="dark"] .pdf-page-input { background: #0f172a; border-color: #334155; color: #f8fafc; }
+  [data-bs-theme="dark"] .viewer-type-badge { background: rgba(56, 189, 248, 0.15); color: #7dd3fc; }
+
+  @media (max-width: 767.98px) {
+    .document-page { padding: 20px 18px; width: calc(100% - 16px); }
+    .ppt-shell { flex-direction: column; }
+    .ppt-thumb-rail { width: 100%; max-height: 110px; flex-direction: row; overflow-x: auto; }
+    .ppt-thumb-btn { width: auto; white-space: nowrap; }
   }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid px-3 px-lg-4 py-3 document-viewer-shell">
+<div class="container-fluid px-3 px-lg-4 py-3 document-viewer-shell" id="viewerShell">
   <div class="document-toolbar">
-    <div class="document-title me-auto">
-      <strong class="text-truncate">{{ title }}</strong>
-      <span class="small text-muted text-truncate">{{ filename }}</span>
+    <!-- Left: File name and format -->
+    <div class="toolbar-group">
+      <div class="document-title">
+        <strong class="text-truncate">{{ title }}</strong>
+        <span class="small text-muted text-truncate">{{ filename }}</span>
+      </div>
+      <span class="viewer-type-badge">{{ (filename.rsplit('.', 1)[-1] if '.' in filename else viewer_type)|upper }}</span>
+      {% if viewer_type == "image" %}
+      <span class="small text-muted fw-semibold" id="imageDimsBadge"></span>
+      {% endif %}
     </div>
-    {% if viewer_type == "pdf" %}
-    <button type="button" class="viewer-icon-btn" id="prevPdf" title="Previous page"><i class="fas fa-chevron-left"></i></button>
-    <span class="small fw-semibold text-nowrap"><span id="pdfPage">1</span>/<span id="pdfPages">-</span></span>
-    <button type="button" class="viewer-icon-btn" id="nextPdf" title="Next page"><i class="fas fa-chevron-right"></i></button>
-    {% endif %}
-    {% if viewer_type in ("text", "office") %}
-    <button type="button" class="viewer-icon-btn" id="prevSection" title="Previous section"><i class="fas fa-chevron-left"></i></button>
-    <span class="small fw-semibold text-nowrap" id="sectionCounter">1 / {{ sections|length }}</span>
-    <button type="button" class="viewer-icon-btn" id="nextSection" title="Next section"><i class="fas fa-chevron-right"></i></button>
-    {% endif %}
-    <button type="button" class="viewer-icon-btn" id="zoomOut" title="Zoom out"><i class="fas fa-minus"></i></button>
-    <span class="small fw-semibold text-nowrap" id="zoomLabel">100%</span>
-    <button type="button" class="viewer-icon-btn" id="zoomIn" title="Zoom in"><i class="fas fa-plus"></i></button>
-    <button type="button" class="viewer-icon-btn d-none" id="fitPpt" title="Fit slide and reset alignment"><i class="fas fa-align-center"></i></button>
-    <input type="search" id="documentSearch" class="form-control form-control-sm document-search d-none d-md-block" placeholder="Search document">
-    <a href="{{ download_url }}" class="btn btn-sm btn-success rounded-pill px-3"><i class="fas fa-download me-1"></i>Download</a>
-    <button type="button" class="viewer-icon-btn" id="closeViewer" title="Close viewer"><i class="fas fa-xmark"></i></button>
+
+    <!-- Center: Format-specific navigation -->
+    <div class="toolbar-group">
+      {% if viewer_type == "pdf" %}
+      <button type="button" class="viewer-icon-btn" id="prevPdf" title="Previous page"><i class="fas fa-chevron-left"></i></button>
+      <div class="d-flex align-items-center gap-1 small fw-semibold">
+        <input type="number" id="pdfPageInput" class="pdf-page-input" min="1" value="1" aria-label="Page number">
+        <span>/ <span id="pdfPages">-</span></span>
+      </div>
+      <button type="button" class="viewer-icon-btn" id="nextPdf" title="Next page"><i class="fas fa-chevron-right"></i></button>
+      {% elif viewer_type == "office" %}
+      <button type="button" class="viewer-icon-btn" id="prevSection" title="Previous"><i class="fas fa-chevron-left"></i></button>
+      <span class="small fw-semibold text-nowrap" id="sectionCounter">1 / {{ sections|length }}</span>
+      <button type="button" class="viewer-icon-btn" id="nextSection" title="Next"><i class="fas fa-chevron-right"></i></button>
+      {% elif viewer_type == "image" %}
+      <button type="button" class="viewer-icon-btn" id="rotateLeft" title="Rotate left 90°"><i class="fas fa-rotate-left"></i></button>
+      <button type="button" class="viewer-icon-btn" id="rotateRight" title="Rotate right 90°"><i class="fas fa-rotate-right"></i></button>
+      {% elif viewer_type == "text" %}
+      <button type="button" class="viewer-icon-btn" id="textFontDown" title="Decrease font size">A-</button>
+      <button type="button" class="viewer-icon-btn" id="textFontUp" title="Increase font size">A+</button>
+      <button type="button" class="viewer-icon-btn is-active" id="toggleLineNums" title="Toggle line numbers"><i class="fas fa-list-ol"></i></button>
+      <button type="button" class="viewer-icon-btn is-active" id="toggleWordWrap" title="Toggle word wrap"><i class="fas fa-align-left"></i></button>
+      <button type="button" class="viewer-icon-btn" id="copyTextBtn" title="Copy text"><i class="fas fa-copy"></i></button>
+      {% endif %}
+    </div>
+
+    <!-- Right: Zoom, Fit, Search, Fullscreen, Download, Close -->
+    <div class="toolbar-group">
+      {% if viewer_type in ("pdf", "office", "image") %}
+      <button type="button" class="viewer-icon-btn" id="zoomOut" title="Zoom out"><i class="fas fa-minus"></i></button>
+      <span class="small fw-semibold text-nowrap" id="zoomLabel">100%</span>
+      <button type="button" class="viewer-icon-btn" id="zoomIn" title="Zoom in"><i class="fas fa-plus"></i></button>
+      {% endif %}
+
+      {% if viewer_type == "pdf" %}
+      <button type="button" class="viewer-icon-btn is-active" id="pdfFitWidth" title="Fit to width">Fit Width</button>
+      <button type="button" class="viewer-icon-btn" id="pdfFitPage" title="Fit to page">Fit Page</button>
+      <button type="button" class="viewer-icon-btn" id="pdfActualSize" title="Actual size (100%)">100%</button>
+      {% elif viewer_type == "image" %}
+      <button type="button" class="viewer-icon-btn is-active" id="imgFitScreen" title="Fit to screen">Fit</button>
+      <button type="button" class="viewer-icon-btn" id="imgActualSize" title="Actual size (100%)">100%</button>
+      {% endif %}
+
+      {% if viewer_type in ("pdf", "text", "office") %}
+      <div class="viewer-search-wrap">
+        <i class="fas fa-search text-muted ms-1" style="font-size:0.75rem;"></i>
+        <input type="search" id="documentSearch" class="form-control form-control-sm document-search" placeholder="Find (Ctrl+F)">
+        <span class="search-counter d-none" id="searchMatchCounter">0/0</span>
+        <button type="button" class="viewer-icon-btn d-none" id="searchPrev" title="Previous match (Shift+Enter)" style="min-width:26px;height:26px;padding:0;border:0;"><i class="fas fa-chevron-up"></i></button>
+        <button type="button" class="viewer-icon-btn d-none" id="searchNext" title="Next match (Enter)" style="min-width:26px;height:26px;padding:0;border:0;"><i class="fas fa-chevron-down"></i></button>
+      </div>
+      {% endif %}
+
+      <button type="button" class="viewer-icon-btn" id="fullscreenBtn" title="Toggle fullscreen"><i class="fas fa-expand"></i></button>
+      <a href="{{ download_url }}" class="btn btn-sm btn-success rounded-pill px-3" title="Download original"><i class="fas fa-download me-1"></i>Download</a>
+      <button type="button" class="viewer-icon-btn" id="closeViewer" title="Close viewer"><i class="fas fa-xmark"></i></button>
+    </div>
   </div>
 
   <div class="document-workspace" id="documentWorkspace">
     {% if viewer_type == "pdf" %}
-    <div class="document-page" id="pdfPageContainer"><canvas id="pdfCanvas"></canvas></div>
-    {% elif viewer_type == "image" %}
-    <div class="document-page d-flex align-items-center justify-content-center p-3">
-      <img id="viewerImage" src="{{ file_url }}" alt="{{ filename }}" class="img-fluid rounded">
+    <div id="pdfLoading" class="viewer-loading-overlay">
+      <span class="spinner-border spinner-border-sm"></span>
+      <span>Rendering PDF...</span>
     </div>
+    <div id="pdfPagesStack" class="pdf-pages-stack"></div>
+
+    {% elif viewer_type == "image" %}
+    <div class="image-stage" id="imageStage">
+      <img id="viewerImage" src="{{ file_url }}" alt="{{ filename }}">
+    </div>
+
     {% elif viewer_type in ("text", "office") %}
     <div class="document-page" id="sectionContainer">
-      <h5 id="sectionTitle"></h5>
+      <div id="excelTabsBar" class="excel-tabs d-none"></div>
+      <h5 id="sectionTitle" class="mb-3"></h5>
+      <div id="pptShell" class="d-none"></div>
       <div class="text-document small mb-0" id="sectionText"></div>
     </div>
+
     {% else %}
     <div class="document-page d-flex flex-column align-items-center justify-content-center text-center">
       <i class="fas fa-file-circle-question fs-1 text-secondary mb-3"></i>
@@ -309,6 +596,7 @@
 <script>
   const viewerType = JSON.parse(document.getElementById("viewerTypeData").textContent);
   const fileUrl = JSON.parse(document.getElementById("fileUrlData").textContent);
+  const workspace = document.getElementById("documentWorkspace");
   let zoom = 1;
 
   function closeViewer() {
@@ -320,121 +608,437 @@
     if (window.history.length > 1) window.history.back();
     else window.close();
   }
-  document.getElementById("closeViewer").addEventListener("click", closeViewer);
+  document.getElementById("closeViewer")?.addEventListener("click", closeViewer);
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") closeViewer();
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+      const searchEl = document.getElementById("documentSearch");
+      if (searchEl) {
+        event.preventDefault();
+        searchEl.focus();
+        searchEl.select();
+      }
+      return;
+    }
+    if (event.key === "Escape" && !document.fullscreenElement) closeViewer();
   });
 
-  function updateZoom() {
-    const pptSlide = document.querySelector(".ppt-slide");
-    const pptViewer = document.querySelector(".ppt-viewer");
-    if (pptSlide && pptViewer) {
-      const baseWidth = pptSlide.offsetWidth;
-      const baseHeight = pptSlide.offsetHeight;
-      pptSlide.style.transform = `scale(${zoom})`;
-      pptSlide.style.transformOrigin = "top center";
-      pptViewer.style.height = `${Math.round(baseHeight * zoom)}px`;
-      pptViewer.style.width = `${Math.round(baseWidth * zoom)}px`;
-      pptViewer.style.margin = "0 auto";
+  // Fullscreen toggle
+  const fullscreenBtn = document.getElementById("fullscreenBtn");
+  fullscreenBtn?.addEventListener("click", () => {
+    const shell = document.getElementById("viewerShell");
+    if (!document.fullscreenElement) {
+      shell.requestFullscreen?.().catch(() => {});
     } else {
-      document.querySelectorAll(".document-page").forEach(page => page.style.zoom = String(zoom));
+      document.exitFullscreen?.().catch(() => {});
     }
-    document.getElementById("zoomLabel").textContent = `${Math.round(zoom * 100)}%`;
+  });
+  document.addEventListener("fullscreenchange", () => {
+    if (!fullscreenBtn) return;
+    fullscreenBtn.innerHTML = document.fullscreenElement
+      ? '<i class="fas fa-compress"></i>'
+      : '<i class="fas fa-expand"></i>';
+  });
+
+  // ── 1. HIGH-DPI LAZY MULTI-PAGE PDF VIEWER ──────────────────────────────
+  if (viewerType === "pdf") {
+    const stack = document.getElementById("pdfPagesStack");
+    const loadingEl = document.getElementById("pdfLoading");
+    const pageInput = document.getElementById("pdfPageInput");
+    const pagesTotalEl = document.getElementById("pdfPages");
+    const zoomLabel = document.getElementById("zoomLabel");
+
+    if (!window.pdfjsLib) {
+      if (loadingEl) loadingEl.classList.add("d-none");
+      stack.innerHTML = `<embed src="${fileUrl}" type="application/pdf" style="width:100%; height:78vh; border:0;">`;
+    } else {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      let pdfDoc = null;
+      let fitMode = "width"; // 'width' | 'page' | 'actual' | 'custom'
+      let pageSlots = [];
+      let pageTextCache = [];
+      let currentPage = 1;
+      let observer = null;
+      let renderGeneration = 0;
+
+      function setFitButtons(mode) {
+        fitMode = mode;
+        document.getElementById("pdfFitWidth")?.classList.toggle("is-active", mode === "width");
+        document.getElementById("pdfFitPage")?.classList.toggle("is-active", mode === "page");
+        document.getElementById("pdfActualSize")?.classList.toggle("is-active", mode === "actual");
+      }
+
+      function computePageScale(baseViewport) {
+        const availW = Math.max(280, workspace.clientWidth - 48);
+        const availH = Math.max(320, workspace.clientHeight - 48);
+        if (fitMode === "width") {
+          return Math.max(0.5, availW / baseViewport.width);
+        }
+        if (fitMode === "page") {
+          return Math.max(0.4, Math.min(availW / baseViewport.width, availH / baseViewport.height));
+        }
+        if (fitMode === "actual") {
+          return 1;
+        }
+        return zoom;
+      }
+
+      async function renderSinglePage(pageNum, gen) {
+        const slot = pageSlots[pageNum - 1];
+        if (!slot || slot.dataset.renderedGen === String(gen)) return;
+        slot.dataset.renderedGen = String(gen);
+
+        const page = await pdfDoc.getPage(pageNum);
+        if (gen !== renderGeneration) return;
+
+        const baseViewport = page.getViewport({ scale: 1 });
+        const scale = computePageScale(baseViewport);
+        if (pageNum === currentPage) {
+          zoom = scale;
+          if (zoomLabel) zoomLabel.textContent = `${Math.round(scale * 100)}%`;
+        }
+
+        const viewport = page.getViewport({ scale });
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+
+        slot.style.width = `${Math.floor(viewport.width)}px`;
+        slot.style.height = `${Math.floor(viewport.height)}px`;
+
+        let canvas = slot.querySelector("canvas");
+        if (!canvas) {
+          canvas = document.createElement("canvas");
+          slot.appendChild(canvas);
+        }
+        canvas.width = Math.floor(viewport.width * dpr);
+        canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = `${Math.floor(viewport.width)}px`;
+        canvas.style.height = `${Math.floor(viewport.height)}px`;
+
+        const ctx = canvas.getContext("2d", { alpha: false });
+        const renderCtx = {
+          canvasContext: ctx,
+          viewport,
+          transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null,
+        };
+        await page.render(renderCtx).promise;
+        if (gen !== renderGeneration) return;
+
+        // Render selectable text layer
+        let textLayerDiv = slot.querySelector(".textLayer");
+        if (!textLayerDiv) {
+          textLayerDiv = document.createElement("div");
+          textLayerDiv.className = "textLayer";
+          slot.appendChild(textLayerDiv);
+        } else {
+          textLayerDiv.replaceChildren();
+        }
+        textLayerDiv.style.setProperty("--scale-factor", String(scale));
+        const textContent = await page.getTextContent();
+        pageTextCache[pageNum - 1] = textContent.items.map(i => i.str).join(" ").toLowerCase();
+        if (pdfjsLib.renderTextLayer) {
+          pdfjsLib.renderTextLayer({
+            textContentSource: textContent,
+            container: textLayerDiv,
+            viewport,
+            textDivs: [],
+          });
+        }
+      }
+
+      function setupObserver() {
+        if (observer) observer.disconnect();
+        const gen = ++renderGeneration;
+        observer = new IntersectionObserver(entries => {
+          entries.forEach(entry => {
+            if (entry.isIntersecting) {
+              const pNum = Number(entry.target.dataset.pageNumber);
+              renderSinglePage(pNum, gen);
+              if (pNum + 1 <= pdfDoc.numPages) renderSinglePage(pNum + 1, gen);
+            }
+          });
+        }, { root: workspace, rootMargin: "350px 0px" });
+        pageSlots.forEach(slot => observer.observe(slot));
+      }
+
+      function goToPage(pageNum) {
+        if (!pdfDoc) return;
+        const target = Math.max(1, Math.min(pdfDoc.numPages, Number(pageNum) || 1));
+        currentPage = target;
+        if (pageInput) pageInput.value = target;
+        const slot = pageSlots[target - 1];
+        if (slot) {
+          slot.scrollIntoView({ behavior: "smooth", block: "start" });
+          renderSinglePage(target, renderGeneration);
+        }
+      }
+
+      workspace.addEventListener("scroll", () => {
+        if (!pageSlots.length) return;
+        const wsTop = workspace.getBoundingClientRect().top;
+        let closest = 1;
+        let bestDist = Infinity;
+        for (const slot of pageSlots) {
+          const dist = Math.abs(slot.getBoundingClientRect().top - wsTop - 20);
+          if (dist < bestDist) {
+            bestDist = dist;
+            closest = Number(slot.dataset.pageNumber);
+          }
+        }
+        if (closest !== currentPage) {
+          currentPage = closest;
+          if (pageInput) pageInput.value = closest;
+        }
+      }, { passive: true });
+
+      pdfjsLib.getDocument(fileUrl).promise.then(async pdf => {
+        pdfDoc = pdf;
+        pagesTotalEl.textContent = pdf.numPages;
+        pageInput.max = pdf.numPages;
+
+        const firstPage = await pdf.getPage(1);
+        const firstVp = firstPage.getViewport({ scale: 1 });
+        const initScale = computePageScale(firstVp);
+        zoom = initScale;
+        if (zoomLabel) zoomLabel.textContent = `${Math.round(initScale * 100)}%`;
+
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const slot = document.createElement("div");
+          slot.className = "pdf-page-slot";
+          slot.dataset.pageNumber = String(i);
+          slot.style.width = `${Math.floor(firstVp.width * initScale)}px`;
+          slot.style.height = `${Math.floor(firstVp.height * initScale)}px`;
+          stack.appendChild(slot);
+          pageSlots.push(slot);
+        }
+
+        setupObserver();
+        await renderSinglePage(1, renderGeneration);
+        if (loadingEl) loadingEl.classList.add("d-none");
+      }).catch(() => {
+        if (loadingEl) loadingEl.classList.add("d-none");
+        stack.innerHTML =
+          '<div class="document-page d-flex flex-column align-items-center justify-content-center text-center">' +
+          '<i class="fas fa-file-circle-exclamation fs-1 text-danger mb-3"></i>' +
+          '<h5>Unable to load PDF</h5>' +
+          '<p class="text-muted mb-3">This PDF may be corrupted, password-protected, or unsupported.</p>' +
+          '<a href="' + fileUrl + '" class="btn btn-success rounded-pill">Download Original</a></div>';
+      });
+
+      document.getElementById("prevPdf")?.addEventListener("click", () => goToPage(currentPage - 1));
+      document.getElementById("nextPdf")?.addEventListener("click", () => goToPage(currentPage + 1));
+      pageInput?.addEventListener("change", () => goToPage(pageInput.value));
+
+      document.getElementById("pdfFitWidth")?.addEventListener("click", () => { setFitButtons("width"); setupObserver(); renderSinglePage(currentPage, renderGeneration); });
+      document.getElementById("pdfFitPage")?.addEventListener("click", () => { setFitButtons("page"); setupObserver(); renderSinglePage(currentPage, renderGeneration); });
+      document.getElementById("pdfActualSize")?.addEventListener("click", () => { setFitButtons("actual"); zoom = 1; setupObserver(); renderSinglePage(currentPage, renderGeneration); });
+      document.getElementById("zoomIn")?.addEventListener("click", () => { setFitButtons("custom"); zoom = Math.min(2.5, zoom + 0.15); zoomLabel.textContent = `${Math.round(zoom * 100)}%`; setupObserver(); renderSinglePage(currentPage, renderGeneration); });
+      document.getElementById("zoomOut")?.addEventListener("click", () => { setFitButtons("custom"); zoom = Math.max(0.5, zoom - 0.15); zoomLabel.textContent = `${Math.round(zoom * 100)}%`; setupObserver(); renderSinglePage(currentPage, renderGeneration); });
+
+      let pdfMatches = []; // [{ pageNum, localIdx }]
+      let pdfMatchIdx = -1;
+      let activePdfSearchTerm = "";
+
+      function clearPdfHighlights(container) {
+        if (!container) return;
+        container.querySelectorAll("mark.search-highlight").forEach(mark => {
+          const parent = mark.parentNode;
+          if (!parent) return;
+          parent.replaceChild(document.createTextNode(mark.textContent || ""), mark);
+          parent.normalize();
+        });
+      }
+
+      function highlightPdfTextLayer(slot, term, activeLocalIdx = 0) {
+        const textLayer = slot?.querySelector(".textLayer");
+        if (!textLayer) return;
+        clearPdfHighlights(textLayer);
+        if (!term) return;
+        const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp(escaped, "gi");
+        const walker = document.createTreeWalker(textLayer, NodeFilter.SHOW_TEXT, null);
+        const nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        let localCounter = 0;
+        let activeEl = null;
+        nodes.forEach(node => {
+          if (!re.test(node.nodeValue)) { re.lastIndex = 0; return; }
+          re.lastIndex = 0;
+          const frag = document.createDocumentFragment();
+          let last = 0;
+          node.nodeValue.replace(re, (m, off) => {
+            frag.appendChild(document.createTextNode(node.nodeValue.slice(last, off)));
+            const mark = document.createElement("mark");
+            const isCurrent = localCounter === activeLocalIdx;
+            mark.className = isCurrent ? "search-highlight is-active-match" : "search-highlight";
+            mark.textContent = m;
+            if (isCurrent) activeEl = mark;
+            localCounter++;
+            frag.appendChild(mark);
+            last = off + m.length;
+            return m;
+          });
+          frag.appendChild(document.createTextNode(node.nodeValue.slice(last)));
+          node.parentNode.replaceChild(frag, node);
+        });
+        if (activeEl) {
+          activeEl.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+        }
+      }
+
+      function updateSearchCounter(count, idx) {
+        const counter = document.getElementById("searchMatchCounter");
+        const prevBtn = document.getElementById("searchPrev");
+        const nextBtn = document.getElementById("searchNext");
+        if (!counter) return;
+        if (!activePdfSearchTerm) {
+          counter.classList.add("d-none");
+          counter.classList.remove("text-danger");
+          prevBtn?.classList.add("d-none");
+          nextBtn?.classList.add("d-none");
+          return;
+        }
+        counter.classList.remove("d-none");
+        if (count > 0) {
+          counter.classList.remove("text-danger");
+          prevBtn?.classList.remove("d-none");
+          nextBtn?.classList.remove("d-none");
+          counter.textContent = `${idx + 1}/${count} found`;
+        } else {
+          counter.classList.add("text-danger");
+          prevBtn?.classList.add("d-none");
+          nextBtn?.classList.add("d-none");
+          counter.textContent = "Not found";
+        }
+      }
+
+      async function jumpToPdfMatch(idx) {
+        if (!pdfMatches.length) { updateSearchCounter(0, -1); return; }
+        pdfMatchIdx = ((idx % pdfMatches.length) + pdfMatches.length) % pdfMatches.length;
+        const match = pdfMatches[pdfMatchIdx];
+        const targetPage = match.pageNum;
+        updateSearchCounter(pdfMatches.length, pdfMatchIdx);
+        goToPage(targetPage);
+        await renderSinglePage(targetPage, renderGeneration);
+        const slot = pageSlots[targetPage - 1];
+        if (slot) {
+          pageSlots.forEach(s => s.classList.remove("pdf-search-match"));
+          slot.classList.add("pdf-search-match");
+          highlightPdfTextLayer(slot, activePdfSearchTerm, match.localIdx);
+        }
+      }
+
+      let searchDebounce = null;
+      const searchInput = document.getElementById("documentSearch");
+      searchInput?.addEventListener("input", () => {
+        clearTimeout(searchDebounce);
+        searchDebounce = setTimeout(async () => {
+          const term = searchInput.value.trim().toLowerCase();
+          activePdfSearchTerm = term;
+          pdfMatches = [];
+          pdfMatchIdx = -1;
+          pageSlots.forEach(s => {
+            s.classList.remove("pdf-search-match");
+            clearPdfHighlights(s.querySelector(".textLayer"));
+          });
+          if (!term || !pdfDoc) {
+            updateSearchCounter(0, -1);
+            return;
+          }
+          const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const re = new RegExp(escaped, "gi");
+          for (let i = 1; i <= pdfDoc.numPages; i++) {
+            if (!pageTextCache[i - 1]) {
+              const p = await pdfDoc.getPage(i);
+              const tc = await p.getTextContent();
+              pageTextCache[i - 1] = tc.items.map(item => item.str).join(" ").toLowerCase();
+            }
+            let localIdx = 0;
+            pageTextCache[i - 1].replace(re, () => {
+              pdfMatches.push({ pageNum: i, localIdx: localIdx++ });
+              return "";
+            });
+          }
+          await jumpToPdfMatch(0);
+        }, 180);
+      });
+      searchInput?.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          jumpToPdfMatch(e.shiftKey ? pdfMatchIdx - 1 : pdfMatchIdx + 1);
+        }
+      });
+      document.getElementById("searchPrev")?.addEventListener("click", () => jumpToPdfMatch(pdfMatchIdx - 1));
+      document.getElementById("searchNext")?.addEventListener("click", () => jumpToPdfMatch(pdfMatchIdx + 1));
+    }
   }
-  document.getElementById("zoomIn").addEventListener("click", () => { zoom = Math.min(2, zoom + 0.1); updateZoom(); });
-  document.getElementById("zoomOut").addEventListener("click", () => { zoom = Math.max(0.5, zoom - 0.1); updateZoom(); });
 
-  if (viewerType === "pdf" && !window.pdfjsLib) {
-    document.getElementById("pdfPageContainer").innerHTML =
-      `<embed src="${fileUrl}" type="application/pdf" style="width:100%; height:75vh; border:0;">`;
-  }
+  // ── 2. IMAGE VIEWER ─────────────────────────────────────────────────────
+  if (viewerType === "image") {
+    const img = document.getElementById("viewerImage");
+    const dimsBadge = document.getElementById("imageDimsBadge");
+    const zoomLabel = document.getElementById("zoomLabel");
+    let imgFit = true;
+    let rotation = 0;
 
-  if (viewerType === "pdf" && window.pdfjsLib) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    let pdfDocument = null;
-    let pdfPageNumber = 1;
-    let pdfTextPages = [];
-
-    async function renderPdfPage(number) {
-      const page = await pdfDocument.getPage(number);
-      const baseViewport = page.getViewport({ scale: 1 });
-      const workspaceWidth = document.getElementById("documentWorkspace").clientWidth - 64;
-      const scale = Math.min(1.35, workspaceWidth / baseViewport.width) * zoom;
-      const viewport = page.getViewport({ scale });
-      const canvas = document.getElementById("pdfCanvas");
-      const context = canvas.getContext("2d");
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      await page.render({ canvasContext: context, viewport }).promise;
-      document.getElementById("pdfPage").textContent = number;
+    function applyImageTransform() {
+      if (!img) return;
+      if (imgFit) {
+        img.style.maxWidth = "100%";
+        img.style.maxHeight = "calc(100vh - 150px)";
+        img.style.transform = `rotate(${rotation}deg)`;
+        if (zoomLabel) zoomLabel.textContent = "Fit";
+      } else {
+        img.style.maxWidth = "none";
+        img.style.maxHeight = "none";
+        img.style.transform = `scale(${zoom}) rotate(${rotation}deg)`;
+        if (zoomLabel) zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      }
+      document.getElementById("imgFitScreen")?.classList.toggle("is-active", imgFit);
+      document.getElementById("imgActualSize")?.classList.toggle("is-active", !imgFit && Math.abs(zoom - 1) < 0.05);
     }
 
-    pdfjsLib.getDocument(fileUrl).promise.then(async pdf => {
-      pdfDocument = pdf;
-      document.getElementById("pdfPages").textContent = pdf.numPages;
-      for (let i = 1; i <= pdf.numPages; i++) {
-        const page = await pdf.getPage(i);
-        const text = await page.getTextContent();
-        pdfTextPages[i - 1] = text.items.map(item => item.str).join(" ").toLowerCase();
+    img?.addEventListener("load", () => {
+      if (dimsBadge && img.naturalWidth) {
+        dimsBadge.textContent = `${img.naturalWidth} × ${img.naturalHeight} px`;
       }
-      renderPdfPage(1);
-    }).catch(() => {
-      document.getElementById("pdfPageContainer").innerHTML =
-        '<div class="d-flex h-100 flex-column align-items-center justify-content-center text-center p-4">' +
-        '<i class="fas fa-file-circle-exclamation fs-1 text-danger mb-3"></i>' +
-        '<h5>Unable to load PDF</h5>' +
-        '<p class="text-muted mb-0">The file may be damaged or unavailable. Use Download to open it locally.</p></div>';
+      applyImageTransform();
     });
 
-    document.getElementById("prevPdf").addEventListener("click", () => {
-      pdfPageNumber = Math.max(1, pdfPageNumber - 1);
-      renderPdfPage(pdfPageNumber);
-    });
-    document.getElementById("nextPdf").addEventListener("click", () => {
-      if (pdfDocument) pdfPageNumber = Math.min(pdfDocument.numPages, pdfPageNumber + 1);
-      renderPdfPage(pdfPageNumber);
-    });
-
-    document.getElementById("documentSearch").addEventListener("input", event => {
-      const term = event.target.value.trim().toLowerCase();
-      if (!term) return;
-      const index = pdfTextPages.findIndex(text => text.includes(term));
-      if (index >= 0) {
-        pdfPageNumber = index + 1;
-        renderPdfPage(pdfPageNumber);
-        document.getElementById("pdfPageContainer").classList.add("pdf-search-match");
-        window.setTimeout(() => document.getElementById("pdfPageContainer").classList.remove("pdf-search-match"), 1600);
-      }
-    });
-
-    document.getElementById("zoomIn").onclick = () => { zoom = Math.min(2, zoom + 0.1); renderPdfPage(pdfPageNumber); };
-    document.getElementById("zoomOut").onclick = () => { zoom = Math.max(0.5, zoom - 0.1); renderPdfPage(pdfPageNumber); };
+    document.getElementById("imgFitScreen")?.addEventListener("click", () => { imgFit = true; zoom = 1; applyImageTransform(); });
+    document.getElementById("imgActualSize")?.addEventListener("click", () => { imgFit = false; zoom = 1; applyImageTransform(); });
+    document.getElementById("zoomIn")?.addEventListener("click", () => { imgFit = false; zoom = Math.min(3, zoom + 0.2); applyImageTransform(); });
+    document.getElementById("zoomOut")?.addEventListener("click", () => { imgFit = false; zoom = Math.max(0.25, zoom - 0.2); applyImageTransform(); });
+    document.getElementById("rotateLeft")?.addEventListener("click", () => { rotation -= 90; applyImageTransform(); });
+    document.getElementById("rotateRight")?.addEventListener("click", () => { rotation += 90; applyImageTransform(); });
   }
 
+  // ── 3. TEXT & OFFICE (DOCX / PPTX / XLSX) VIEWER ────────────────────────
   if (viewerType === "text" || viewerType === "office") {
     const sectionsElement = document.getElementById("sectionsData");
     let sections = [];
     try {
       sections = sectionsElement ? JSON.parse(sectionsElement.textContent) : [];
     } catch (error) {
-      console.error("Unable to read viewer sections:", error);
       sections = [];
     }
     let sectionIndex = 0;
     let currentSearchTerm = "";
+    let textFontSize = 14;
+    let showLineNumbers = true;
+    let wordWrap = true;
+
     function escapeRegex(value) {
       return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+    function escapeHtml(value) {
+      const node = document.createElement("div");
+      node.textContent = value;
+      return node.innerHTML;
     }
     function highlightText(text, term) {
       if (!term) return escapeHtml(text);
       const escapedText = escapeHtml(text);
       const escapedTerm = escapeRegex(escapeHtml(term));
       return escapedText.replace(new RegExp(`(${escapedTerm})`, "gi"), '<mark class="search-highlight">$1</mark>');
-    }
-    function escapeHtml(value) {
-      const node = document.createElement("div");
-      node.textContent = value;
-      return node.innerHTML;
     }
     function highlightRenderedText(container, term) {
       const escapedTerm = escapeRegex(term);
@@ -443,10 +1047,7 @@
       const textNodes = [];
       while (walker.nextNode()) textNodes.push(walker.currentNode);
       textNodes.forEach(node => {
-        if (!expression.test(node.nodeValue)) {
-          expression.lastIndex = 0;
-          return;
-        }
+        if (!expression.test(node.nodeValue)) { expression.lastIndex = 0; return; }
         expression.lastIndex = 0;
         const fragment = document.createDocumentFragment();
         let lastIndex = 0;
@@ -463,40 +1064,82 @@
         node.parentNode.replaceChild(fragment, node);
       });
     }
-    function resetPptAlignment() {
-      const slide = document.querySelector(".ppt-slide");
-      if (!slide) return;
-      slide.querySelectorAll(".ppt-text").forEach(box => {
-        box.style.zoom = "";
-        box.style.transform = "";
-      });
-      slide.querySelectorAll(".ppt-paragraph").forEach(paragraph => {
-        const sourceAlign = paragraph.dataset.align || paragraph.style.textAlign;
-        if (sourceAlign) paragraph.style.textAlign = sourceAlign;
-      });
+
+    function updateZoom() {
+      const pptSlide = document.querySelector(".ppt-slide");
+      const pptViewer = document.querySelector(".ppt-viewer");
+      if (pptSlide && pptViewer) {
+        pptSlide.style.transform = `scale(${zoom})`;
+        pptSlide.style.transformOrigin = "top center";
+        pptViewer.style.height = `${Math.round(pptSlide.offsetHeight * zoom)}px`;
+      } else {
+        document.querySelectorAll(".document-page").forEach(page => { page.style.zoom = String(zoom); });
+      }
+      const zoomLabel = document.getElementById("zoomLabel");
+      if (zoomLabel) zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
     }
-    window.addEventListener("resize", () => {
-      if (sections && sections[sectionIndex] && sections[sectionIndex].kind === "slide") {
-        requestAnimationFrame(resetPptAlignment);
-      }
-    });
+    document.getElementById("zoomIn")?.addEventListener("click", () => { zoom = Math.min(2.2, zoom + 0.1); updateZoom(); });
+    document.getElementById("zoomOut")?.addEventListener("click", () => { zoom = Math.max(0.5, zoom - 0.1); updateZoom(); });
+
     function renderSection() {
-      if (!sections || sections.length === 0) {
-        document.getElementById("sectionTitle").textContent = "Document";
-        document.getElementById("sectionText").className = "text-document small mb-0";
-        document.getElementById("sectionText").textContent = "This document does not contain previewable text.";
-        document.getElementById("sectionCounter").textContent = "0 / 0";
-        return;
-      }
-      const section = sections[sectionIndex];
-      document.getElementById("sectionTitle").textContent = section.title;
+      const titleEl = document.getElementById("sectionTitle");
       const sectionText = document.getElementById("sectionText");
       const sectionContainer = document.getElementById("sectionContainer");
+      const excelTabsBar = document.getElementById("excelTabsBar");
+      const pptShell = document.getElementById("pptShell");
+      const counterEl = document.getElementById("sectionCounter");
+
+      if (!sections || sections.length === 0) {
+        titleEl.textContent = "Document";
+        sectionText.textContent = "This document does not contain previewable text.";
+        if (counterEl) counterEl.textContent = "0 / 0";
+        return;
+      }
+
+      const section = sections[sectionIndex];
+      titleEl.textContent = section.title;
+      if (counterEl) counterEl.textContent = `${sectionIndex + 1} / ${sections.length}`;
+
+      // Excel sheet tabs
+      if (section.kind === "sheet" && sections.length > 1 && excelTabsBar) {
+        excelTabsBar.classList.remove("d-none");
+        excelTabsBar.innerHTML = sections.map((s, idx) =>
+          `<button type="button" class="excel-tab-btn ${idx === sectionIndex ? 'is-active' : ''}" data-sheet-idx="${idx}">${escapeHtml(s.title)}</button>`
+        ).join("");
+        excelTabsBar.querySelectorAll("[data-sheet-idx]").forEach(btn => {
+          btn.addEventListener("click", () => { sectionIndex = Number(btn.dataset.sheetIdx); renderSection(); });
+        });
+      } else if (excelTabsBar) {
+        excelTabsBar.classList.add("d-none");
+      }
+
+      // PowerPoint slide thumbnail rail + stage
+      if (section.kind === "slide" && pptShell) {
+        sectionContainer.className = "document-page ppt-page";
+        titleEl.classList.add("d-none");
+        sectionText.classList.add("d-none");
+        pptShell.className = "ppt-shell";
+        const thumbs = sections.map((s, idx) =>
+          `<button type="button" class="ppt-thumb-btn ${idx === sectionIndex ? 'is-active' : ''}" data-slide-idx="${idx}">${escapeHtml(s.title)}</button>`
+        ).join("");
+        pptShell.innerHTML = `
+          <div class="ppt-thumb-rail">${thumbs}</div>
+          <div class="ppt-stage"><div class="ppt-viewer" id="pptStageContent">${section.html}</div></div>
+        `;
+        pptShell.querySelectorAll("[data-slide-idx]").forEach(btn => {
+          btn.addEventListener("click", () => { sectionIndex = Number(btn.dataset.slideIdx); renderSection(); });
+        });
+        if (currentSearchTerm) highlightRenderedText(pptShell.querySelector("#pptStageContent"), currentSearchTerm);
+        updateZoom();
+        return;
+      }
+
+      if (pptShell) pptShell.className = "d-none";
+      titleEl.classList.remove("d-none");
+      sectionText.classList.remove("d-none");
+
       if (section.html) {
-        if (section.kind === "slide") {
-          sectionText.className = "ppt-viewer mb-0";
-          sectionContainer.className = "document-page ppt-page";
-        } else if (section.kind === "sheet") {
+        if (section.kind === "sheet") {
           sectionText.className = "excel-viewer mb-0";
           sectionContainer.className = "document-page excel-page";
         } else {
@@ -504,49 +1147,131 @@
           sectionContainer.className = "document-page";
         }
         sectionText.innerHTML = section.html;
-        if (section.kind === "slide") {
-          const fitButton = document.getElementById("fitPpt");
-          if (fitButton) fitButton.classList.remove("d-none");
-          requestAnimationFrame(resetPptAlignment);
-        } else {
-          const fitButton = document.getElementById("fitPpt");
-          if (fitButton) fitButton.classList.add("d-none");
-        }
+        if (currentSearchTerm) highlightRenderedText(sectionText, currentSearchTerm);
       } else {
-        sectionText.className = "text-document small mb-0";
-        sectionText.innerHTML = highlightText(section.text, currentSearchTerm);
+        // Plain text viewer with line numbers, font size, and wrap toggle
+        sectionContainer.className = "document-page";
+        const rawText = section.text || "";
+        const lines = rawText.split(/\r?\n/);
+        const numsHtml = showLineNumbers
+          ? `<div class="text-line-numbers">${lines.map((_, i) => i + 1).join("<br>")}</div>`
+          : "";
+        sectionText.className = "text-viewer-grid";
+        sectionText.style.fontSize = `${textFontSize}px`;
+        sectionText.innerHTML = `${numsHtml}<pre class="text-document ${wordWrap ? '' : 'no-wrap'}">${highlightText(rawText, currentSearchTerm)}</pre>`;
       }
-      if (section.html && currentSearchTerm) {
-        highlightRenderedText(sectionText, currentSearchTerm);
-      }
-      document.getElementById("sectionCounter").textContent = `${sectionIndex + 1} / ${sections.length}`;
     }
+
     renderSection();
-    const fitButton = document.getElementById("fitPpt");
-    if (fitButton) {
-      fitButton.addEventListener("click", () => {
-        zoom = 1;
-        resetPptAlignment();
-        updateZoom();
-      });
-    }
-    document.getElementById("prevSection").addEventListener("click", () => { sectionIndex = Math.max(0, sectionIndex - 1); renderSection(); });
-    document.getElementById("nextSection").addEventListener("click", () => { sectionIndex = Math.min(sections.length - 1, sectionIndex + 1); renderSection(); });
-    document.getElementById("documentSearch").addEventListener("input", event => {
-      const term = event.target.value.trim().toLowerCase();
-      currentSearchTerm = term;
-      if (!term) {
-        renderSection();
+    document.getElementById("prevSection")?.addEventListener("click", () => { sectionIndex = Math.max(0, sectionIndex - 1); renderSection(); });
+    document.getElementById("nextSection")?.addEventListener("click", () => { sectionIndex = Math.min(sections.length - 1, sectionIndex + 1); renderSection(); });
+    document.getElementById("textFontUp")?.addEventListener("click", () => { textFontSize = Math.min(22, textFontSize + 1); renderSection(); });
+    document.getElementById("textFontDown")?.addEventListener("click", () => { textFontSize = Math.max(11, textFontSize - 1); renderSection(); });
+    document.getElementById("toggleLineNums")?.addEventListener("click", event => {
+      showLineNumbers = !showLineNumbers;
+      event.currentTarget.classList.toggle("is-active", showLineNumbers);
+      renderSection();
+    });
+    document.getElementById("toggleWordWrap")?.addEventListener("click", event => {
+      wordWrap = !wordWrap;
+      event.currentTarget.classList.toggle("is-active", wordWrap);
+      renderSection();
+    });
+    document.getElementById("copyTextBtn")?.addEventListener("click", async event => {
+      const btn = event.currentTarget;
+      const text = (sections[sectionIndex] && sections[sectionIndex].text) || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.innerHTML = '<i class="fas fa-check text-success"></i>';
+        setTimeout(() => { btn.innerHTML = '<i class="fas fa-copy"></i>'; }, 1400);
+      } catch (e) {}
+    });
+    let allMatches = []; // [{ sectionIdx, localIdx }]
+    let activeMatchPos = -1;
+
+    function updateOfficeSearchCounter() {
+      const counter = document.getElementById("searchMatchCounter");
+      const prevBtn = document.getElementById("searchPrev");
+      const nextBtn = document.getElementById("searchNext");
+      if (!counter) return;
+      if (!currentSearchTerm) {
+        counter.classList.add("d-none");
+        counter.classList.remove("text-danger");
+        prevBtn?.classList.add("d-none");
+        nextBtn?.classList.add("d-none");
         return;
       }
-      const index = sections.findIndex(section => `${section.title}\n${section.text}`.toLowerCase().includes(term));
-      if (index >= 0) {
-        sectionIndex = index;
-        renderSection();
+      counter.classList.remove("d-none");
+      if (allMatches.length > 0) {
+        counter.classList.remove("text-danger");
+        prevBtn?.classList.remove("d-none");
+        nextBtn?.classList.remove("d-none");
+        counter.textContent = `${activeMatchPos + 1}/${allMatches.length} found`;
       } else {
+        counter.classList.add("text-danger");
+        prevBtn?.classList.add("d-none");
+        nextBtn?.classList.add("d-none");
+        counter.textContent = "Not found";
+      }
+    }
+
+    function activateCurrentSectionMatch() {
+      if (!currentSearchTerm || activeMatchPos < 0 || !allMatches[activeMatchPos]) return;
+      const target = allMatches[activeMatchPos];
+      const marks = document.querySelectorAll("#sectionContainer mark.search-highlight");
+      marks.forEach(m => m.classList.remove("is-active-match"));
+      const activeMark = marks[target.localIdx];
+      if (activeMark) {
+        activeMark.classList.add("is-active-match");
+        activeMark.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+      }
+    }
+
+    function jumpToOfficeMatch(pos) {
+      if (!allMatches.length) { updateOfficeSearchCounter(); return; }
+      activeMatchPos = ((pos % allMatches.length) + allMatches.length) % allMatches.length;
+      const target = allMatches[activeMatchPos];
+      if (target.sectionIdx !== sectionIndex) {
+        sectionIndex = target.sectionIdx;
         renderSection();
       }
+      updateOfficeSearchCounter();
+      activateCurrentSectionMatch();
+    }
+
+    const officeSearchInput = document.getElementById("documentSearch");
+    officeSearchInput?.addEventListener("input", () => {
+      const term = officeSearchInput.value.trim().toLowerCase();
+      currentSearchTerm = term;
+      allMatches = [];
+      activeMatchPos = -1;
+      if (!term) {
+        renderSection();
+        updateOfficeSearchCounter();
+        return;
+      }
+      const escaped = escapeRegex(term);
+      const re = new RegExp(escaped, "gi");
+      sections.forEach((sec, sIdx) => {
+        const hay = sec.text || "";
+        let count = 0;
+        hay.replace(re, () => { allMatches.push({ sectionIdx: sIdx, localIdx: count++ }); return ""; });
+      });
+      if (allMatches.length > 0) {
+        jumpToOfficeMatch(0);
+      } else {
+        renderSection();
+        updateOfficeSearchCounter();
+      }
     });
+    officeSearchInput?.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        jumpToOfficeMatch(e.shiftKey ? activeMatchPos - 1 : activeMatchPos + 1);
+      }
+    });
+    document.getElementById("searchPrev")?.addEventListener("click", () => jumpToOfficeMatch(activeMatchPos - 1));
+    document.getElementById("searchNext")?.addEventListener("click", () => jumpToOfficeMatch(activeMatchPos + 1));
   }
 </script>
 {% endblock %}

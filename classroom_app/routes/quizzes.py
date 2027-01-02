@@ -13,8 +13,11 @@ from classroom_app.config import BASE_DIR
 from classroom_app.database import get_db
 from classroom_app.router import Router
 from classroom_app.services.quiz_service import (
+    build_generation_summary,
     build_quiz_questions,
     build_quiz_txt_content,
+    build_quiz_with_summary,
+    clamp_question_limit,
     extract_quiz_source_text,
     fetch_quiz_attempts,
     quiz_txt_response,
@@ -23,13 +26,29 @@ from classroom_app.services.quiz_service import (
 router = Router("quizzes")
 
 
-def _call_build_quiz_questions(text: str, limit: int = 50):
-    """Delegate to `app._build_quiz_questions` if present (supports test patching)."""
+def _call_build_quiz_with_summary(text: str, limit: int = 5, difficulty: str = "mixed") -> dict:
+    """Delegate to `app._build_quiz_questions` if patched (tests), else `build_quiz_with_summary`."""
+    clamped_limit = clamp_question_limit(limit)
     app_mod = sys.modules.get("app")
     builder = getattr(app_mod, "_build_quiz_questions", None) if app_mod is not None else None
-    if callable(builder):
-        return builder(text, limit=limit)
-    return build_quiz_questions(text, limit=limit)
+    if callable(builder) and builder is not build_quiz_questions:
+        try:
+            questions = builder(text, limit=clamped_limit, difficulty=difficulty)
+        except TypeError:
+            questions = builder(text, limit=clamped_limit)
+        questions = (questions or [])[:clamped_limit]
+        return {
+            "questions": questions,
+            "summary": build_generation_summary(
+                requested_count=clamped_limit,
+                valid_count=len(questions),
+                rejected_count=0,
+                processing_time_ms=0.0,
+                difficulty=difficulty,
+                method="Local NLP",
+            ),
+        }
+    return build_quiz_with_summary(text, limit=clamped_limit, difficulty=difficulty)
 
 
 @router.route("/quiz", methods=["GET", "POST"])
@@ -40,6 +59,7 @@ def quiz():
     conn = get_db()
 
     quiz_questions = None
+    generation_summary = None
     quiz_results = None
     score = None
     total = 0
@@ -61,10 +81,8 @@ def quiz():
 
         if action == "generate":
             pdf_file = request.files.get("quiz_pdf")
-            try:
-                question_count = max(1, min(50, int(request.form.get("question_count", "10"))))
-            except (TypeError, ValueError):
-                question_count = 10
+            difficulty = request.form.get("difficulty", "mixed")
+            question_count = clamp_question_limit(request.form.get("question_count", "5"))
             if not pdf_file or not pdf_file.filename:
                 flash("Please choose a PDF, Word, or TXT file to generate a quiz.", "warning")
             elif not pdf_file.filename.lower().endswith((".pdf", ".docx", ".txt")):
@@ -72,16 +90,25 @@ def quiz():
             else:
                 try:
                     extracted_text = extract_quiz_source_text(pdf_file)
-                    quiz_questions = _call_build_quiz_questions(extracted_text, limit=question_count)
+                    result = _call_build_quiz_with_summary(extracted_text, limit=question_count, difficulty=difficulty)
+                    quiz_questions = result["questions"]
+                    generation_summary = result["summary"]
                     source_name = secure_filename(pdf_file.filename)
                     if not quiz_questions:
-                        flash("No quiz questions could be generated from that document. Try a clearer text-heavy file.", "warning")
+                        flash(generation_summary["quality_message"], "warning")
                     else:
                         session["quiz_draft"] = {
                             "source_name": source_name,
                             "quiz_questions": quiz_questions,
+                            "generation_summary": generation_summary,
                         }
-                        flash(f"Generated {len(quiz_questions)} quiz question(s) from {source_name}.", "success")
+                        flash_cat = "success" if generation_summary["quality_status"] == "GOOD CONTENT" else "warning"
+                        flash(
+                            f"{generation_summary['quality_status']}: Generated {len(quiz_questions)} of {question_count} requested question(s) from {source_name}.",
+                            flash_cat,
+                        )
+                except ValueError as exc:
+                    flash(str(exc), "warning")
                 except Exception as exc:
                     flash(f"Could not read or generate a quiz from the selected file: {exc}", "danger")
 
@@ -324,6 +351,7 @@ def quiz():
         student_live_submissions=student_live_submissions,
         quiz_history=quiz_history,
         quiz_questions=quiz_questions or [],
+        generation_summary=generation_summary,
         source_name=source_name or "",
         quiz_results=quiz_results,
         score=score,
@@ -866,10 +894,8 @@ def quiz_export_results(quiz_id):
 @login_required
 def quiz_generate_api():
     pdf_file = request.files.get("quiz_pdf")
-    try:
-        question_count = max(1, min(50, int(request.form.get("question_count", "10"))))
-    except (TypeError, ValueError):
-        question_count = 10
+    difficulty = request.form.get("difficulty", "mixed")
+    question_count = clamp_question_limit(request.form.get("question_count", "5"))
     if not pdf_file or not pdf_file.filename:
         return jsonify({"status": "error", "message": "Please choose a PDF, Word, or TXT file to generate a quiz."}), 400
 
@@ -878,21 +904,28 @@ def quiz_generate_api():
 
     try:
         extracted_text = extract_quiz_source_text(pdf_file)
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 400
     except Exception as exc:
         return jsonify({"status": "error", "message": f"Could not read the document: {exc}"}), 400
 
-    quiz_questions = _call_build_quiz_questions(extracted_text, limit=question_count)
+    result = _call_build_quiz_with_summary(extracted_text, limit=question_count, difficulty=difficulty)
+    quiz_questions = result["questions"]
+    generation_summary = result["summary"]
     source_name = secure_filename(pdf_file.filename)
 
     if not quiz_questions:
         return jsonify({
             "status": "error",
-            "message": "No quiz questions could be generated from that PDF. Try a more text-heavy file.",
+            "quality_status": generation_summary["quality_status"],
+            "generation_summary": generation_summary,
+            "message": generation_summary["quality_message"],
         }), 400
 
     session["quiz_draft"] = {
         "source_name": source_name,
         "quiz_questions": quiz_questions,
+        "generation_summary": generation_summary,
     }
 
     return jsonify({
@@ -900,6 +933,8 @@ def quiz_generate_api():
         "source_name": source_name,
         "quiz_questions": quiz_questions,
         "count": len(quiz_questions),
+        "quality_status": generation_summary["quality_status"],
+        "generation_summary": generation_summary,
     })
 
 

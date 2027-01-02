@@ -16,6 +16,38 @@ from pptx import Presentation
 
 from classroom_app.config import resolve_upload_folder
 
+MAX_PREVIEW_FILE_BYTES = 50 * 1024 * 1024  # 50 MB guard for server-side parsing
+_SAFE_HEX_RE = re.compile(r"^[0-9A-Fa-f]{6}$")
+_SAFE_FONT_RE = re.compile(r"^[A-Za-z0-9 \-_,]+$")
+
+
+def _safe_hex_color(raw_color) -> str:
+    if not raw_color:
+        return ""
+    candidate = str(raw_color).strip().lstrip("#")[-6:]
+    return f"#{candidate}" if _SAFE_HEX_RE.match(candidate) else ""
+
+
+def _safe_font_name(raw_name) -> str:
+    if not raw_name:
+        return ""
+    cleaned = str(raw_name).strip()
+    return cleaned if _SAFE_FONT_RE.match(cleaned) and len(cleaned) <= 60 else ""
+
+
+def _read_text_with_fallback(full_path: str, max_chars: int = 200000) -> str:
+    with open(full_path, "rb") as fh:
+        raw = fh.read(max_chars * 4)
+    if not raw:
+        return ""
+    for encoding in ("utf-8-sig", "utf-16", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            return text[:max_chars]
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", errors="replace")[:max_chars]
+
 
 def export_pptx_slides(full_path: str):
     """Render PPTX slides to cached PNGs via PowerPoint COM on Windows when available."""
@@ -113,19 +145,43 @@ def extract_document_sections(full_path: str, mime_type: str, filename: str):
     mime_type = (mime_type or "").lower()
     extension = os.path.splitext(filename)[1].lower()
 
+    try:
+        file_size = os.path.getsize(full_path)
+    except OSError:
+        return [{"title": "Document", "text": "Unable to access this file."}], "unsupported"
+
+    if file_size == 0 and extension not in (".pdf",):
+        if extension in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg") or mime_type.startswith("image/"):
+            return [{"title": "Image", "text": "This image file is empty."}], "unsupported"
+        return [{"title": "Document", "text": "This file is empty (0 bytes)."}], "unsupported"
+
+    if extension == ".doc" and not extension == ".docx":
+        return [{
+            "title": "Unsupported Legacy Format",
+            "text": "Legacy .doc binary files cannot be previewed in the browser. Please convert to .docx or download the file to open it locally.",
+        }], "unsupported"
+
     if mime_type.startswith("text/") or extension in (".txt", ".md", ".csv", ".json", ".py", ".js", ".css", ".html", ".xml"):
-        try:
-            with open(full_path, "r", encoding="utf-8", errors="replace") as source:
-                content = source.read(80000)
-            return [{"title": "Document", "text": content}], "text"
-        except Exception:
-            return [{"title": "Document", "text": "Unable to read this text file."}], "text"
+        if extension == ".csv":
+            pass
+        else:
+            try:
+                content = _read_text_with_fallback(full_path)
+                return [{"title": "Document", "text": content}], "text"
+            except Exception:
+                return [{"title": "Document", "text": "Unable to read this text file."}], "text"
 
     if extension == ".pdf" or mime_type == "application/pdf":
         return [{"title": "PDF document", "text": "Use the page controls below to navigate this PDF."}], "pdf"
 
     if extension in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg") or mime_type.startswith("image/"):
         return [], "image"
+
+    if file_size > MAX_PREVIEW_FILE_BYTES:
+        return [{
+            "title": "File Too Large for Preview",
+            "text": "This file exceeds the 50 MB in-browser preview limit. Please download it to view locally.",
+        }], "unsupported"
 
     if extension in (".xls", ".xlsx", ".xlsm", ".csv") or "spreadsheet" in mime_type or "sheet" in mime_type:
         sections = []
@@ -205,29 +261,31 @@ def extract_document_sections(full_path: str, mime_type: str, filename: str):
                                 styles.append("font-style:italic")
                             if cell.font.underline:
                                 styles.append("text-decoration:underline")
-                            if cell.font.name:
-                                styles.append(f"font-family:'{html.escape(cell.font.name, quote=True)}'")
+                            safe_font = _safe_font_name(cell.font.name)
+                            if safe_font:
+                                styles.append(f"font-family:'{safe_font}'")
                             if cell.font.sz:
                                 styles.append(f"font-size:{cell.font.sz:.1f}pt")
                             if cell.font.color:
                                 try:
-                                    color = cell.font.color.rgb
-                                    if color:
-                                        styles.append(f"color:#{str(color)[-6:]}")
+                                    safe_color = _safe_hex_color(cell.font.color.rgb)
+                                    if safe_color:
+                                        styles.append(f"color:{safe_color}")
                                 except Exception:
                                     pass
 
                         if cell.alignment:
                             horizontal = (cell.alignment.horizontal or "left").lower()
-                            alignments.append(f"text-align:{horizontal}")
+                            if horizontal in ("left", "right", "center", "justify"):
+                                alignments.append(f"text-align:{horizontal}")
                             if cell.alignment.wrap_text:
                                 alignments.append("white-space:normal")
 
                         if cell.fill and cell.fill.fill_type == "solid":
                             try:
-                                fill_color = str(cell.fill.fgColor.rgb)[-6:]
-                                if fill_color and fill_color.lower() not in ("000000", "00000000"):
-                                    styles.append(f"background-color:#{fill_color}")
+                                fill_color = _safe_hex_color(cell.fill.fgColor.rgb)
+                                if fill_color and fill_color.lower() not in ("#000000",):
+                                    styles.append(f"background-color:{fill_color}")
                             except Exception:
                                 pass
 
@@ -261,8 +319,12 @@ def extract_document_sections(full_path: str, mime_type: str, filename: str):
     if extension == ".docx" or mime_type.endswith("wordprocessingml.document"):
         sections = []
         try:
+            from docx.table import Table as DocxTable
+            from docx.text.paragraph import Paragraph as DocxParagraph
+
             document = Document(full_path)
-            paragraphs = []
+            blocks = []
+            allowed_img_mimes = {"image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"}
 
             def alignment_name(paragraph):
                 value = getattr(paragraph.alignment, "name", None) if paragraph.alignment is not None else None
@@ -270,23 +332,24 @@ def extract_document_sections(full_path: str, mime_type: str, filename: str):
                     return value.lower()
                 return "left"
 
-            for paragraph in document.paragraphs:
-                plain_text = paragraph.text.strip()
-                if not plain_text:
-                    continue
-
-                alignment = alignment_name(paragraph)
-                style_name = (paragraph.style.name or "").lower() if paragraph.style else ""
-                heading_style = ""
-                if style_name.startswith("heading"):
-                    heading_style = "font-weight:700;font-size:1.35em;"
-                elif style_name == "title":
-                    heading_style = "font-weight:700;font-size:1.75em;"
-                elif style_name == "subtitle":
-                    heading_style = "font-size:1.15em;color:#64748b;"
-
+            def render_runs(paragraph):
                 runs_html = []
                 for run in paragraph.runs:
+                    # Check for embedded images inside this run
+                    blips = run._element.findall(
+                        ".//{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
+                    )
+                    for blip in blips:
+                        r_id = blip.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed")
+                        if r_id and r_id in document.part.related_parts:
+                            part = document.part.related_parts[r_id]
+                            ctype = (getattr(part, "content_type", "") or "").lower()
+                            if ctype in allowed_img_mimes and len(part.blob) <= 5 * 1024 * 1024:
+                                b64 = base64.b64encode(part.blob).decode("ascii")
+                                runs_html.append(
+                                    f'<img class="docx-embedded-img" src="data:{html.escape(ctype)};base64,{b64}" alt="Embedded document image">'
+                                )
+
                     run_text = html.escape(run.text).replace("\n", "<br>")
                     if not run_text:
                         continue
@@ -298,66 +361,103 @@ def extract_document_sections(full_path: str, mime_type: str, filename: str):
                         styles.append("font-style:italic")
                     if run.underline:
                         styles.append("text-decoration:underline")
-                    if run.font.name:
-                        styles.append(f"font-family:'{html.escape(run.font.name, quote=True)}'")
+                    safe_font = _safe_font_name(run.font.name)
+                    if safe_font:
+                        styles.append(f"font-family:'{safe_font}'")
                     if run.font.size:
                         styles.append(f"font-size:{run.font.size.pt:.1f}pt")
                     if run.font.color and run.font.color.rgb:
-                        styles.append(f"color:#{run.font.color.rgb}")
+                        safe_color = _safe_hex_color(run.font.color.rgb)
+                        if safe_color:
+                            styles.append(f"color:{safe_color}")
 
                     if styles:
                         runs_html.append(f'<span style="{";".join(styles)}">{run_text}</span>')
                     else:
                         runs_html.append(run_text)
+                return "".join(runs_html)
 
-                paragraphs.append({
-                    "text": plain_text,
-                    "html": f'<p class="docx-paragraph" style="text-align:{alignment};{heading_style}">' + "".join(runs_html) + "</p>",
-                })
+            def render_paragraph(paragraph):
+                plain_text = paragraph.text.strip()
+                runs_content = render_runs(paragraph)
+                if not plain_text and "<img" not in runs_content:
+                    return None
 
-            for table in document.tables:
-                rows_html = ['<table class="docx-table"><tbody>']
-                for row in table.rows:
+                alignment = alignment_name(paragraph)
+                style_name = (paragraph.style.name or "").lower() if paragraph.style else ""
+                p_pr = paragraph._p.pPr
+                is_list = (
+                    "list" in style_name
+                    or (p_pr is not None and p_pr.numPr is not None)
+                )
+
+                if style_name == "title":
+                    return {"text": plain_text, "html": f'<h1 class="docx-heading docx-title" style="text-align:{alignment};">{runs_content}</h1>', "list": False}
+                if style_name == "subtitle":
+                    return {"text": plain_text, "html": f'<p class="docx-subtitle" style="text-align:{alignment};">{runs_content}</p>', "list": False}
+                if style_name.startswith("heading"):
+                    level_m = re.search(r"(\d)", style_name)
+                    level = min(6, max(1, int(level_m.group(1)))) if level_m else 2
+                    return {"text": plain_text, "html": f'<h{level} class="docx-heading docx-h{level}" style="text-align:{alignment};">{runs_content}</h{level}>', "list": False}
+                if is_list:
+                    ordered = "number" in style_name
+                    return {"text": plain_text, "html": f'<li style="text-align:{alignment};">{runs_content}</li>', "list": "ol" if ordered else "ul"}
+
+                return {"text": plain_text, "html": f'<p class="docx-paragraph" style="text-align:{alignment};">{runs_content}</p>', "list": False}
+
+            def render_table(table):
+                rows_html = ['<div class="docx-table-wrap"><table class="docx-table"><tbody>']
+                for r_idx, row in enumerate(table.rows):
                     rows_html.append("<tr>")
+                    tag = "th" if r_idx == 0 else "td"
                     for cell in row.cells:
-                        cell_text = []
-                        for paragraph in cell.paragraphs:
-                            runs_html = []
-                            for run in paragraph.runs:
-                                run_text = html.escape(run.text).replace("\n", "<br>")
-                                styles = []
-                                if run.bold:
-                                    styles.append("font-weight:700")
-                                if run.italic:
-                                    styles.append("font-style:italic")
-                                if run.underline:
-                                    styles.append("text-decoration:underline")
-                                if run.font.name:
-                                    styles.append(f"font-family:'{html.escape(run.font.name, quote=True)}'")
-                                if run.font.size:
-                                    styles.append(f"font-size:{run.font.size.pt:.1f}pt")
-                                if run.font.color and run.font.color.rgb:
-                                    styles.append(f"color:#{run.font.color.rgb}")
-                                runs_html.append(
-                                    f'<span style="{";".join(styles)}">{run_text}</span>' if styles else run_text
-                                )
-                            cell_text.append("".join(runs_html))
-                        rows_html.append(f'<td>{"<br>".join(cell_text)}</td>')
+                        cell_parts = [render_runs(p) for p in cell.paragraphs]
+                        cell_html = "<br>".join(part for part in cell_parts if part)
+                        rows_html.append(f"<{tag}>{cell_html}</{tag}>")
                     rows_html.append("</tr>")
-                rows_html.append("</tbody></table>")
+                rows_html.append("</tbody></table></div>")
                 table_text = "\n".join(" | ".join(cell.text for cell in row.cells) for row in table.rows)
-                paragraphs.append({"text": table_text, "html": "".join(rows_html)})
+                return {"text": table_text, "html": "".join(rows_html), "list": False}
 
-            if not paragraphs:
-                paragraphs = [{"text": "No readable text found in this Word document.", "html": '<p class="docx-paragraph">No readable text found in this Word document.</p>'}]
+            raw_items = []
+            for child in document.element.body:
+                tag_name = child.tag.split("}")[-1]
+                if tag_name == "p":
+                    item = render_paragraph(DocxParagraph(child, document))
+                    if item:
+                        raw_items.append(item)
+                elif tag_name == "tbl":
+                    raw_items.append(render_table(DocxTable(child, document)))
+
+            # Group consecutive list items into <ul> or <ol>
+            idx = 0
+            while idx < len(raw_items):
+                cur = raw_items[idx]
+                if cur["list"]:
+                    list_tag = cur["list"]
+                    li_html = [f"<{list_tag} class=\"docx-list\">"]
+                    li_text = []
+                    while idx < len(raw_items) and raw_items[idx]["list"] == list_tag:
+                        li_html.append(raw_items[idx]["html"])
+                        li_text.append(raw_items[idx]["text"])
+                        idx += 1
+                    li_html.append(f"</{list_tag}>")
+                    blocks.append({"text": "\n".join(li_text), "html": "".join(li_html)})
+                else:
+                    blocks.append({"text": cur["text"], "html": cur["html"]})
+                    idx += 1
+
+            if not blocks:
+                blocks = [{"text": "No readable text found in this Word document.", "html": '<p class="docx-paragraph">No readable text found in this Word document.</p>'}]
 
             sections = []
-            for index in range(0, len(paragraphs), 20):
-                chunk = paragraphs[index:index + 20]
+            for index in range(0, len(blocks), 25):
+                chunk = blocks[index:index + 25]
                 sections.append({
-                    "title": f"Page {index // 20 + 1}",
+                    "title": f"Section {index // 25 + 1}",
                     "text": "\n".join(item["text"] for item in chunk),
                     "html": "".join(item["html"] for item in chunk),
+                    "kind": "docx",
                 })
         except Exception:
             try:
@@ -372,7 +472,7 @@ def extract_document_sections(full_path: str, mime_type: str, filename: str):
                 ]
                 plain_text = "".join(text_parts).strip()
                 if plain_text:
-                    sections = [{"title": "Word document", "text": plain_text, "html": f'<p class="docx-paragraph">{html.escape(plain_text)}</p>'}]
+                    sections = [{"title": "Word document", "text": plain_text, "html": f'<p class="docx-paragraph">{html.escape(plain_text)}</p>', "kind": "docx"}]
                 else:
                     sections = [{"title": "Word document", "text": "This Word document is available for download, but its text could not be extracted."}]
             except Exception:

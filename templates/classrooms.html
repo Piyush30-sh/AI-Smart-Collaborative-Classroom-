@@ -368,7 +368,7 @@
     <!-- ── LEFT SIDEBAR ─────────────────────────────────────────── -->
     <div class="col-xl-3 col-lg-4">
       <!-- Create / Join Form -->
-      <div class="cls-card p-4 mb-4 anim-fade anim-delay-1">
+      <div class="cls-card p-3 mb-4 anim-fade anim-delay-1">
         <div class="d-flex align-items-center gap-2 mb-3">
           <div style="
               width: 32px;
@@ -390,11 +390,11 @@
         </div>
         <form method="post">
           {% if user_type == 'faculty' %}
-          <div class="cls-input-chip d-flex align-items-center gap-2">
+          <div class="cls-input-chip d-flex align-items-center gap-1">
             <i class="fas fa-chalkboard text-primary" style="font-size: 0.85rem"></i>
-            <input type="text" class="form-control" name="class_name" placeholder="Classroom name e.g. CS 401"
+            <input type="text" class="form-control" name="class_name" placeholder="Classroom name e.g.CS401"
               required />
-            <button class="btn btn-primary btn-sm px-3 rounded-pill" type="submit" style="white-space: nowrap">
+            <button class="btn btn-primary btn-sm px-3 ms-2 rounded-pill" type="submit" style="white-space: nowrap">
               Create
             </button>
           </div>
@@ -639,9 +639,7 @@
                       border: 1px solid var(--cls-border);
                     " name="attachment"
                     accept="All Types" />
-                  <div class="form-text small text-muted">
-                    Supports PDFs, documents, code files, notes, and archives.
-                  </div>
+                 
                 </div>
                 <button class="btn btn-primary w-100 rounded-pill fw-semibold" type="submit">
                   <i class="fas fa-paper-plane me-2"></i>Publish Assignment
@@ -1108,9 +1106,7 @@
                       <i class="fas fa-folder-open me-1"></i>Browse
                     </span>
                   </label>
-                  <div class="form-text small text-muted">
-                    Supports PDF, Word, PowerPoint, Excel, text notes, archives &amp; images.
-                  </div>
+             
                 </div>
 
                 <div class="mb-3 d-none" id="linkInputContainer">
@@ -2102,7 +2098,7 @@
               File (Optional)</label>
             <input type="file" class="form-control" style="border-radius: 10px; border: 1px solid var(--cls-border)"
               name="attachment"
-              accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.zip,.rar,.png,.jpg,.jpeg,.py,.js,.html,.css,.java,.cpp,.c,.md,.csv,.xlsx" />
+              accept="Any file type" />
             <div class="form-text small text-muted">
               Upload rubric, starter code, problem sheet, or assignment PDF.
             </div>
@@ -2424,7 +2420,7 @@
               </label>
               <input type="file" class="form-control" style="border-radius: 10px; border: 1px solid var(--cls-border)"
                 name="submission_file"
-                accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.zip,.rar,.png,.jpg,.jpeg,.py,.js,.html,.css,.java,.cpp,.c,.md,.csv,.xlsx,.ipynb" />
+                accept="Any file type,.ipynb" />
             </div>
             <div class="text-end mt-2">
               <button type="submit" class="btn btn-sm btn-primary rounded-pill px-4 fw-semibold">
@@ -2453,7 +2449,7 @@
             </label>
             <input type="file" class="form-control" style="border-radius: 10px; border: 1px solid var(--cls-border)"
               name="submission_file"
-              accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.zip,.rar,.png,.jpg,.jpeg,.py,.js,.html,.css,.java,.cpp,.c,.md,.csv,.xlsx,.ipynb" />
+              accept="Any file type" />
             <div class="form-text small text-muted">
               Supports code files (.py, .js, .cpp, .java), PDFs, Word docs, text files, archives (.zip), and images.
             </div>

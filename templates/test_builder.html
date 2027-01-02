@@ -11,12 +11,20 @@
     margin-bottom: 1.5rem;
     box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
   }
+[data-bs-theme="dark"] .builder-card {
+    background: #1e293b;
+    border-color: #334155;
+  }
   .q-item-card {
     background: var(--bs-tertiary-bg, #f8fafc);
     border: 1px solid var(--bs-border-color, #e2e8f0);
     border-radius: 16px;
     padding: 1.25rem;
     margin-bottom: 1rem;
+  }
+  [data-bs-theme="dark"] .q-item-card{
+    background: #1b2636;
+    border-color: #334155;
   }
   .student-pick-list {
     max-height: 230px;
@@ -190,11 +198,11 @@
           </div>
           <div class="row align-items-center">
             <div class="col-6">
-              <label class="form-label fw-semibold mb-0">Maximum Warnings Before Auto-Termination</label>
+              <label class="form-label fw-semibold mb-0" >Maximum Warnings Before Auto-Termination</label>
             </div>
             <div class="col-6">
               <input type="number" class="form-control" id="maxWarnings" min="1" max="10"
-                     value="{{ test.max_warnings if test else 5 }}">
+                     value="{{ test.max_warnings if test else 5 }}" style="width: auto; border-radius: 10px;">
             </div>
           </div>
         </div>
@@ -216,7 +224,7 @@
           <button type="button" class="btn btn-outline-info btn-sm rounded-pill px-3 fw-semibold" onclick="addQuestion('qa')">
             <i class="fas fa-align-left me-1"></i> + Add Q&amp;A
           </button>
-          <button type="button" class="btn btn-outline-dark btn-sm rounded-pill px-3 fw-semibold" onclick="addQuestion('coding')">
+          <button type="button" class="btn btn-outline-dark btn-sm rounded-pill px-3 fw-semibold" onclick="addQuestion('coding')" style="color: #ba9b00;">
             <i class="fas fa-code me-1"></i> + Add Coding
           </button>
         </div>

@@ -191,9 +191,9 @@ def parse_mcq_test(text: str) -> List[Dict[str, Any]]:
             if 0 <= idx < len(options):
                 correct_answer = options[idx]
 
-        if not correct_answer and options:
-            # Fallback to first option if unknown, so question is valid
-            correct_answer = options[0]
+        if not correct_answer:
+            # Never guess option A when the answer key is missing.
+            continue
 
         if question_stem and len(options) >= 2:
             extracted_questions.append({
@@ -267,7 +267,7 @@ Text:
     return None
 
 
-def build_smart_quiz(text: str, fallback_builder_fn, limit: int = 50) -> List[Dict[str, Any]]:
+def build_smart_quiz(text: str, fallback_builder_fn, limit: int = 50, difficulty: str = "mixed") -> List[Dict[str, Any]]:
     """
     Master function:
     1. First tries local structured MCQ parsing (detects question numbers, options A/B/C/D, answer keys).
@@ -289,4 +289,7 @@ def build_smart_quiz(text: str, fallback_builder_fn, limit: int = 50) -> List[Di
         return llm_mcqs
 
     # 3. Fallback to existing NLP heuristic builder
-    return fallback_builder_fn(text, limit=limit)
+    try:
+        return fallback_builder_fn(text, limit=limit, difficulty=difficulty)
+    except TypeError:
+        return fallback_builder_fn(text, limit=limit)
